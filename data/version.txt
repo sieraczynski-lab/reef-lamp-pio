@@ -1,0 +1,3 @@
+ui-version: 1.0.0
+1.0.1
+note: jeśli widzisz ten plik pod http://IP_URZADZENIA/version.txt, statyczne pliki www zostały poprawnie zbundlowane do firmware.

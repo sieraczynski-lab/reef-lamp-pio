@@ -1,0 +1,1829 @@
+:root {
+    --primary-dark: #003B4F;
+    --primary: #005B7F;
+    --primary-light: #0097CC;
+    --accent: #00D4FF;
+    --background: #001824;
+    --text: #E0F7FF;
+    --card-bg: rgba(0, 59, 79, 0.7);
+    --success: #00FF9D;
+    --warning: #FFB800;
+    --muted-text: #9fc6d3;
+
+    /* Kolory kanałów */
+    --ch-white: #ffffff;
+    --ch-royal-blue: #3f6fff;
+    /* ~450nm */
+    --ch-cyan: #00e5ff;
+    /* ~490nm */
+    --ch-blue: #3399ff;
+    /* ~470nm */
+    --ch-deep-red: #b00020;
+    /* ~730nm */
+    --ch-violet: #8a2be2;
+    /* ~430nm */
+    --ch-green: #00cc66;
+    /* ~520nm */
+    --ch-purple: #9b59b6;
+    /* ~415nm */
+    --ch-red: #ff2d2d;
+    /* ~660nm */
+    --ch-amber: #ffbf00;
+    /* ~590nm */
+    --ch-uv: #7f00ff;
+    /* ~395nm (wizualizacja) */
+    /* Rezerwy miejsca w kontenerze wykresu */
+    --chart-legend-reserve: 120px;
+    --chart-time-axis-reserve: 30px;
+}
+
+* {
+    margin: 0;
+    padding: 0;
+    box-sizing: border-box;
+}
+
+html {
+    font-size: 16px;
+}
+
+body {
+    font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+    background: var(--background);
+    padding-bottom: 2.75rem;
+    /* większy zapas na oś czasu i elementy sterujące */
+    line-height: 1.6;
+    min-height: 100vh;
+    background-image: linear-gradient(45deg, var(--background) 0%, var(--primary-dark) 100%);
+}
+
+.container {
+    width: 100%;
+    max-width: 1200px;
+    margin: 0 auto;
+    padding: 1rem;
+}
+
+header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-bottom: 2rem;
+    padding: 1rem;
+    background: var(--card-bg);
+    border-radius: 10px;
+    border: 1px solid var(--primary-light);
+}
+
+.temperature {
+    font-size: 1.5rem;
+    color: var(--accent);
+}
+
+.channels-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr));
+    gap: 1rem;
+    margin-bottom: 1.5rem;
+}
+
+.channel-card {
+    background: var(--card-bg);
+    padding: 1.25rem;
+    border-radius: 10px;
+    border: 1px solid var(--primary-light);
+    transition: transform 0.2s ease;
+    position: relative;
+}
+
+.channel-card:hover {
+    transform: translateY(-5px);
+    box-shadow: 0 5px 15px rgba(0, 212, 255, 0.2);
+}
+
+.channel-card h3 {
+    color: var(--accent);
+    margin-bottom: 1rem;
+    font-size: clamp(1rem, 1.5vw, 1.25rem);
+}
+
+/* Kolorowe kropki przy tytułach kanałów */
+/* usunięto kropki przy tytułach kanałów */
+
+.channel-controls {
+    display: flex;
+    flex-direction: column;
+    gap: 1rem;
+}
+
+.brightness-slider {
+    width: 100%;
+    height: 10px;
+    -webkit-appearance: none;
+    -moz-appearance: none;
+    appearance: none;
+    background: #2f7f8d;
+    /* spójnie z #global-brightness-slider */
+    border-radius: 5px;
+    outline: none;
+}
+
+.brightness-slider::-webkit-slider-thumb {
+    -webkit-appearance: none;
+    width: 20px;
+    height: 20px;
+    background: var(--accent);
+    border-radius: 50%;
+    cursor: pointer;
+}
+
+.brightness-value {
+    text-align: center;
+    font-size: 1.2rem;
+    color: var(--accent);
+}
+
+.timing-controls {
+    display: grid;
+    gap: 1rem;
+}
+
+.time-setting {
+    display: grid;
+    grid-template-columns: minmax(80px, auto) 1fr;
+    align-items: center;
+    gap: 0.5rem;
+}
+
+.time-setting input[type="time"] {
+    background: var(--primary-dark);
+    border: 1px solid var(--primary-light);
+    color: var(--text);
+    padding: 0.5rem;
+    border-radius: 5px;
+    width: 100%;
+    min-width: 120px;
+}
+
+/* Uczyń ikonę zegara w input[type=time] widoczną na ciemnym tle (przeglądarki WebKit/Chromium) */
+input[type="time"]::-webkit-calendar-picker-indicator {
+    filter: invert(1) brightness(1.3);
+    opacity: 0.9;
+}
+
+/* Firefox – brak bezpośredniej kontroli ikony, ale jasny tekst i ramka pomagają z widocznością */
+
+.transition-setting {
+    display: grid;
+    grid-template-columns: minmax(80px, auto) 1fr;
+    align-items: center;
+    gap: 0.5rem;
+}
+
+.transition-setting input[type="number"] {
+    background: var(--primary-dark);
+    border: 1px solid var(--primary-light);
+    color: var(--text);
+    padding: 0.5rem;
+    border-radius: 5px;
+    width: 100%;
+    min-width: 80px;
+}
+
+.global-controls {
+    background: var(--card-bg);
+    padding: 1.5rem;
+    border-radius: 10px;
+    border: 1px solid var(--primary-light);
+    display: flex;
+    flex-wrap: wrap;
+    gap: 1rem;
+    align-items: center;
+    justify-content: center;
+}
+
+.control-btn {
+    background: var(--primary);
+    color: var(--text);
+    border: none;
+    padding: 0.8rem 1.5rem;
+    border-radius: 5px;
+    cursor: pointer;
+    transition: background-color 0.2s ease;
+}
+
+.control-btn:hover {
+    background: var(--primary-light);
+}
+
+.global-brightness {
+    display: flex;
+    align-items: center;
+    gap: 1rem;
+    flex-grow: 1;
+    max-width: 400px;
+}
+
+#global-brightness-value {
+    color: var(--accent);
+    font-weight: 600;
+    text-shadow: 0 0 6px rgba(0, 212, 255, 0.35);
+    min-width: 3.5ch;
+    text-align: right;
+}
+
+#global-brightness-slider {
+    -webkit-appearance: none;
+    appearance: none;
+    flex-grow: 1;
+    height: 10px;
+    background: #2f7f8d;
+    border-radius: 5px;
+    outline: none;
+}
+
+#global-brightness-slider::-webkit-slider-thumb {
+    -webkit-appearance: none;
+    width: 20px;
+    height: 20px;
+    background: var(--accent);
+    border-radius: 50%;
+    cursor: pointer;
+}
+
+/* Style dla kart */
+.chart-card,
+.fan-card,
+.group-card {
+    background: var(--card-bg);
+    padding: 1.5rem;
+    border-radius: 10px;
+    border: 1px solid var(--primary-light);
+    /*margin-bottom: 3.5rem;  większy odstęp, by wykres nie zachodził na kolejne sekcje */
+    position: relative;
+    /* kontekst dla ewentualnych absolutnych potomków */
+}
+
+.chart-card h2 {
+    color: var(--accent);
+    margin-bottom: 1rem;
+    font-size: clamp(1.25rem, 2vw, 1.5rem);
+}
+
+/* Style dla wykresu */
+.chart-container {
+    position: relative;
+    /* margin-top: 1rem;
+    margin-bottom: 1.25rem; oddech pod kartą wykresu */
+}
+
+.chart-legend
+
+/* Wewnętrzny wrapper na samo SVG wykresu – jego wysokość jest kalkulowana
+   tak, by zmieścić legendę i oś czasu w ramach chart-container */
+.chart-timeline {
+    position: relative;
+    width: 100%;
+    min-height: 360px;
+    /* wymaganie: min-height 360px dla całej zawartości wykresu */
+    /* height: min(460px, 60vh); */
+    overflow: hidden;
+    /* zabezpieczenie przed wystawaniem absolutnych elementów */
+    padding-bottom: var(--chart-time-axis-reserve);
+    /* miejsce na oś czasu */
+}
+
+.chart-legend {
+    display: flex;
+    flex-wrap: wrap;
+    /* gap: 1rem; */
+    margin-bottom: 0;
+    /* nie zajmuj dodatkowego miejsca pod legendą */
+    color: var(--muted-text);
+    font-size: 0.85rem;
+    line-height: 1.1;
+    padding-bottom: 10px;
+    padding-right: 100px;
+    padding-left: 30px;
+}
+
+.legend-item {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    cursor: pointer;
+    padding: 0.25rem 0.4rem;
+    /* mniejsze wypełnienie, niższa wysokość legendy */
+    border-radius: 5px;
+    transition: background-color 0.2s ease;
+}
+
+.legend-item:hover {
+    background: var(--primary-dark);
+}
+
+.legend-item.inactive {
+    opacity: 0.4;
+}
+
+.legend-color {
+    width: 12px;
+    height: 12px;
+    border-radius: 50%;
+}
+
+.chart-controls {
+    position: absolute;
+    top: 0.5rem;
+    right: 1rem;
+    display: flex;
+    gap: 0.5rem;
+}
+
+.chart-btn {
+    background: var(--primary);
+    color: var(--text);
+    border: none;
+    padding: 0.5rem;
+    border-radius: 5px;
+    cursor: pointer;
+    transition: background-color 0.2s ease;
+}
+
+.chart-btn:hover {
+    background: var(--primary-light);
+}
+
+.chart-tooltip {
+    position: absolute;
+    background: var(--primary-dark);
+    border: 1px solid var(--primary-light);
+    padding: 0.5rem;
+    border-radius: 5px;
+    pointer-events: none;
+    z-index: 1000;
+}
+
+.chart-grid {
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: 100%;
+    height: 100%;
+    pointer-events: none;
+}
+
+/* Upewnij się, że SVG zajmuje dostępną przestrzeń */
+#timelineChart {
+    display: block;
+    width: 100%;
+    height: calc(100% - var(--chart-legend-reserve));
+    min-height: 360px;
+    /* minimalna wysokość samego obszaru wykresu */
+}
+
+/* Większe buforowanie i wysokość na mniejszych ekranach */
+@media (max-width: 900px) {
+    .chart-container {
+        min-height: 460px;
+        padding-bottom: 3.5rem;
+    }
+
+    :root {
+        --chart-legend-reserve: 140px;
+    }
+
+    .chart-card {
+        margin-bottom: 4rem;
+    }
+
+    .control-card {
+        margin-top: 2rem;
+    }
+}
+
+/* Kolory nagłówków sekcji – dopasowane do koloru z Wykresu harmonogramu */
+header h1,
+.control-card h2,
+.channels-section h2,
+.group-card h2,
+.fan-info-card h2,
+.fan-control-card h2,
+.status-card h2 {
+    color: var(--accent);
+}
+
+/* Kolory etykiet kontrolek i opisów – lekko przygaszone */
+label,
+.time-setting label,
+.transition-setting label,
+.brightness-control label,
+.threshold-setting label,
+.fan-temp-editor .input-hint,
+.status-row span {
+    color: var(--muted-text);
+}
+
+.chart-line {
+    fill: none;
+    stroke-width: 2;
+    opacity: 0.8;
+    cursor: pointer;
+}
+
+.chart-point {
+    fill: var(--accent);
+    cursor: move;
+    transition: r 0.2s ease;
+}
+
+.chart-point:hover {
+    r: 6;
+}
+
+/* Wskaźnik zapisu na wykresie */
+.saving-dot {
+    animation: pulse 1s ease-in-out infinite;
+    opacity: 0.9;
+}
+
+@keyframes pulse {
+    0% {
+        transform: scale(1);
+        opacity: 0.9;
+    }
+
+    50% {
+        transform: scale(1.5);
+        opacity: 0.5;
+    }
+
+    100% {
+        transform: scale(1);
+        opacity: 0.9;
+    }
+}
+
+.time-axis {
+    position: absolute;
+    /*bottom: 0;  bezpośrednio pod obszarem timeline */
+    left: 0;
+    width: 100%;
+    height: var(--chart-time-axis-reserve);
+    display: flex;
+    justify-content: space-between;
+    padding: 0 2rem;
+    color: var(--text);
+    font-size: 0.8rem;
+}
+
+.brightness-axis {
+    position: absolute;
+    left: 0;
+    top: 30px;
+    /* start osi jasności pod legendą */
+    height: 410px;
+    width: 30px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    padding: 1rem 0;
+    color: var(--text);
+    font-size: 0.8rem;
+    min-height: 360px;
+}
+
+/* Style dla nawigacji zakładkowej */
+.tab-nav {
+    display: flex;
+    background: var(--primary-dark);
+    padding: 1rem;
+    gap: 1rem;
+    position: sticky;
+    top: 0;
+    z-index: 100;
+}
+
+.tab-btn {
+    background: var(--primary);
+    color: var(--text);
+    border: none;
+    padding: 0.8rem 1.5rem;
+    border-radius: 5px;
+    cursor: pointer;
+    transition: all 0.2s ease;
+}
+
+.tab-btn.active {
+    background: var(--accent);
+    color: var(--primary-dark);
+}
+
+/* Style dla grup */
+.groups-list {
+    display: grid;
+    gap: 1.5rem;
+}
+
+.group-card {
+    background: var(--card-bg);
+    padding: 1.5rem;
+    border-radius: 10px;
+    border: 1px solid var(--primary-light);
+}
+
+.group-item {
+    background: var(--card-bg);
+    border-radius: 10px;
+    padding: 1.25rem;
+    margin-bottom: 1rem;
+    border: 1px solid var(--primary-light);
+    transition: transform 0.2s ease, box-shadow 0.2s ease;
+}
+
+.group-item:hover {
+    transform: translateY(-3px);
+    box-shadow: 0 5px 15px rgba(0, 212, 255, 0.2);
+}
+
+.group-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-bottom: 1.25rem;
+}
+
+.group-header h3 {
+    color: var(--accent);
+}
+
+/* Edytowalna nazwa grupy – spójna ze stylem aplikacji */
+.group-header .group-name-input {
+    background: var(--primary-dark);
+    border: 1px solid var(--primary-light);
+    color: var(--accent);
+    padding: 0.45rem 0.65rem;
+    border-radius: 8px;
+    font-weight: 600;
+    /* większa czcionka, podobnie jak nagłówki kart */
+    font-size: clamp(1rem, 1.7vw, 1.35rem);
+    line-height: 1.2;
+    width: min(100%, 360px);
+    caret-color: var(--accent);
+    transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.group-header .group-name-input::placeholder {
+    color: var(--muted-text);
+    opacity: 0.9;
+}
+
+.group-header .group-name-input:focus {
+    outline: none;
+    border-color: var(--accent);
+    box-shadow: 0 0 0 2px rgba(0, 212, 255, 0.25);
+}
+
+.group-channels {
+    margin-bottom: 1.25rem;
+    padding: 1rem;
+    background: var(--primary-dark);
+    border: 1px solid var(--primary-light);
+    border-radius: 8px;
+}
+
+.group-controls {
+    display: grid;
+    gap: 1.25rem;
+}
+
+.brightness-control {
+    display: grid;
+    gap: 0.5rem;
+}
+
+/* Widoczna, akcentowa wartość jasności w Grupach */
+.group-brightness-value {
+    color: var(--accent);
+    font-weight: 600;
+}
+
+/* Ujednolicone tło toru suwaka w Grupach */
+.group-brightness-slider {
+    -webkit-appearance: none;
+    appearance: none;
+    width: 100%;
+    height: 10px;
+    background: #2f7f8d;
+    border-radius: 5px;
+    outline: none;
+}
+
+.group-brightness-slider::-webkit-slider-thumb {
+    -webkit-appearance: none;
+    width: 20px;
+    height: 20px;
+    background: var(--accent);
+    border-radius: 50%;
+    cursor: pointer;
+}
+
+.group-timing {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(180px, 1fr));
+    gap: 1rem;
+    align-items: center;
+}
+
+.group-timing label {
+    color: var(--muted-text);
+}
+
+.group-timing input[type="time"],
+.group-timing input[type="number"] {
+    color: var(--text);
+    background: var(--primary-dark);
+    border: 1px solid var(--primary-light);
+}
+
+.group-timing input[type="time"]::-webkit-calendar-picker-indicator {
+    filter: invert(1) brightness(1.3);
+    opacity: 0.9;
+}
+
+.group-actions {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 1rem;
+}
+
+.control-btn.danger {
+    background: #8b1e1e;
+}
+
+.control-btn.danger:hover {
+    background: #b32525;
+}
+
+/* Wskaźnik zapisu (Wentylator) */
+#lights-save-indicator,
+#fan-save-indicator,
+.save-indicator {
+    margin-top: 0.25rem;
+    color: var(--muted-text, #9aa4b2);
+    font-size: 0.9rem;
+    min-height: 1.2em;
+}
+
+.save-indicator.saving {
+    color: var(--accent);
+}
+
+.save-indicator.error {
+    color: #ff6b6b;
+}
+
+/* Wskaźnik zapisu na kartach kanałów – pozycja i delikatne tło */
+.channel-card .channel-save-indicator {
+    position: absolute;
+    top: 8px;
+    right: 10px;
+    background: rgba(0, 0, 0, 0.25);
+    padding: 2px 6px;
+    border-radius: 6px;
+    font-size: 0.8rem;
+}
+
+/* id zostawione celowo do ewentualnych przyszłych nadpisań */
+/* Specyficzny id może nadpisać ogólne jeśli zajdzie potrzeba */
+
+/* Wskaźnik zapisu (Oświetlenie) */
+/* id zostawione celowo do ewentualnych przyszłych nadpisań */
+
+.edit-group-btn {
+    background: var(--primary);
+    color: var(--text);
+    border: none;
+    padding: 0.5rem 1rem;
+    border-radius: 5px;
+    cursor: pointer;
+}
+
+.channel-select {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+    gap: 0.5rem;
+    margin-bottom: 1rem;
+}
+
+.channel-checkbox {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+}
+
+/* Toggle switch styling for channel checkboxes (Groups + Effects) */
+:root {
+    --switch-w: 42px;
+    --switch-h: 22px;
+    --switch-pad: 3px;
+}
+
+.channel-checkbox input[type="checkbox"] {
+    /* hide native */
+    position: absolute;
+    opacity: 0;
+    width: 0;
+    height: 0;
+}
+
+/* Groups: input + label.channel-label */
+.channel-checkbox input[type="checkbox"]+label.channel-label,
+/* Effects: input + span.channel-label (inside label) */
+.channel-checkbox input[type="checkbox"]+.channel-label {
+    position: relative;
+    padding-left: calc(var(--switch-w) + 0.5rem);
+    cursor: pointer;
+}
+
+.channel-checkbox input[type="checkbox"]+label.channel-label::before,
+.channel-checkbox input[type="checkbox"]+.channel-label::before {
+    content: "";
+    position: absolute;
+    left: 0;
+    top: 50%;
+    transform: translateY(-50%);
+    width: var(--switch-w);
+    height: var(--switch-h);
+    background: var(--primary-dark);
+    border: 1px solid var(--primary-light);
+    border-radius: calc(var(--switch-h) / 2);
+    transition: background-color .2s ease, border-color .2s ease, box-shadow .2s ease;
+}
+
+.channel-checkbox input[type="checkbox"]+label.channel-label::after,
+.channel-checkbox input[type="checkbox"]+.channel-label::after {
+    content: "";
+    position: absolute;
+    left: var(--switch-pad);
+    top: calc(50% - (var(--switch-h) / 2) + var(--switch-pad));
+    width: calc(var(--switch-h) - 2*var(--switch-pad));
+    height: calc(var(--switch-h) - 2*var(--switch-pad));
+    background: #fff;
+    border-radius: 50%;
+    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.4);
+    transition: transform .2s ease;
+}
+
+.channel-checkbox input[type="checkbox"]:checked+label.channel-label::before,
+.channel-checkbox input[type="checkbox"]:checked+.channel-label::before {
+    background: var(--accent);
+    border-color: var(--accent);
+    box-shadow: 0 0 0 2px rgba(0, 212, 255, 0.15);
+}
+
+.channel-checkbox input[type="checkbox"]:checked+label.channel-label::after,
+.channel-checkbox input[type="checkbox"]:checked+.channel-label::after {
+    transform: translateX(calc(var(--switch-w) - var(--switch-h)));
+}
+
+.channel-checkbox input[type="checkbox"]:focus-visible+label.channel-label::before,
+.channel-checkbox input[type="checkbox"]:focus-visible+.channel-label::before {
+    box-shadow: 0 0 0 2px rgba(0, 212, 255, 0.35);
+}
+
+.channel-checkbox input[type="checkbox"]:disabled+label.channel-label,
+.channel-checkbox input[type="checkbox"]:disabled+.channel-label {
+    opacity: 0.6;
+    cursor: not-allowed;
+}
+
+/* Kolorowanie etykiet kanałów (nagłówki kart + etykiety w Grupach) */
+.channel-card[data-channel="1"] h3,
+.channel-label.ch-1 {
+    color: var(--ch-white);
+}
+
+.channel-card[data-channel="2"] h3,
+.channel-label.ch-2 {
+    color: var(--ch-royal-blue);
+}
+
+.channel-card[data-channel="3"] h3,
+.channel-label.ch-3 {
+    color: var(--ch-cyan);
+}
+
+.channel-card[data-channel="4"] h3,
+.channel-label.ch-4 {
+    color: var(--ch-blue);
+}
+
+.channel-card[data-channel="5"] h3,
+.channel-label.ch-5 {
+    color: var(--ch-uv);
+}
+
+.channel-card[data-channel="6"] h3,
+.channel-label.ch-6 {
+    color: var(--ch-violet);
+}
+
+.channel-card[data-channel="7"] h3,
+.channel-label.ch-7 {
+    color: var(--ch-green);
+}
+
+.channel-card[data-channel="8"] h3,
+.channel-label.ch-8 {
+    color: var(--ch-purple);
+}
+
+.channel-card[data-channel="9"] h3,
+.channel-label.ch-9 {
+    color: var(--ch-red);
+}
+
+.channel-card[data-channel="10"] h3,
+.channel-label.ch-10 {
+    color: var(--ch-amber);
+}
+
+.channel-card[data-channel="11"] h3,
+.channel-label.ch-11 {
+    color: var(--ch-deep-red);
+}
+
+/* usunięto kropki przy etykietach w Grupach */
+
+/* usunięto kropki przy tytułach kanałów (per-channel) */
+
+/* Kolorowanie wartości jasności w kartach kanałów */
+.channel-card[data-channel="1"] .brightness-value {
+    color: var(--ch-white);
+}
+
+.channel-card[data-channel="2"] .brightness-value {
+    color: var(--ch-royal-blue);
+}
+
+.channel-card[data-channel="3"] .brightness-value {
+    color: var(--ch-cyan);
+}
+
+.channel-card[data-channel="4"] .brightness-value {
+    color: var(--ch-blue);
+}
+
+.channel-card[data-channel="5"] .brightness-value {
+    color: var(--ch-uv);
+}
+
+.channel-card[data-channel="6"] .brightness-value {
+    color: var(--ch-violet);
+}
+
+.channel-card[data-channel="7"] .brightness-value {
+    color: var(--ch-green);
+}
+
+.channel-card[data-channel="8"] .brightness-value {
+    color: var(--ch-purple);
+}
+
+.channel-card[data-channel="9"] .brightness-value {
+    color: var(--ch-red);
+}
+
+.channel-card[data-channel="10"] .brightness-value {
+    color: var(--ch-amber);
+}
+
+.channel-card[data-channel="11"] .brightness-value {
+    color: var(--ch-deep-red);
+}
+
+/* Walidacja unikalności kanałów w grupach */
+.channel-checkbox.disabled {
+    opacity: 0.6;
+}
+
+.channel-checkbox.disabled label {
+    cursor: not-allowed;
+}
+
+.channel-checkbox input:disabled+label {
+    color: var(--muted-text);
+}
+
+.channel-note {
+    display: inline-block;
+    margin-left: 6px;
+    font-size: 12px;
+    color: var(--muted-text);
+}
+
+/* Style dla wentylatora */
+.fan-info-card,
+.fan-control-card {
+    background: var(--card-bg);
+    padding: 1.5rem;
+    border-radius: 10px;
+    border: 1px solid var(--primary-light);
+    margin-bottom: 1.5rem;
+    color: var(--text);
+}
+
+.fan-info-card h2,
+.fan-control-card h2 {
+    color: var(--accent);
+    margin-bottom: 1rem;
+    font-size: clamp(1.25rem, 2vw, 1.5rem);
+}
+
+.fan-status {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+    gap: 2rem;
+    align-items: center;
+}
+
+.temperature-display {
+    text-align: center;
+}
+
+.temperature-display h3 {
+    color: var(--text);
+    margin-bottom: 0.5rem;
+    font-size: clamp(1rem, 1.5vw, 1.25rem);
+}
+
+.temp-value {
+    font-size: clamp(2rem, 4vw, 3rem);
+    color: var(--accent);
+}
+
+/* Wyróżnienie wartości prędkości i opisów na zakładce Wentylator */
+.fan-speed {
+    color: var(--accent);
+}
+
+.fan-speed-value {
+    color: var(--accent);
+    font-weight: 600;
+}
+
+.threshold-setting label {
+    color: var(--muted-text);
+}
+
+.threshold-info {
+    margin-top: 1.5rem;
+    padding: 1rem;
+    background: rgba(0, 0, 0, 0.2);
+    border-radius: 8px;
+}
+
+.threshold-info p {
+    margin-bottom: 1rem;
+}
+
+.threshold-info ul {
+    list-style-position: inside;
+    padding-left: 1rem;
+}
+
+.threshold-info li {
+    margin-bottom: 0.5rem;
+    color: var(--text);
+}
+
+.fan-thresholds {
+    display: grid;
+    gap: 1.5rem;
+    margin-bottom: 2rem;
+}
+
+.threshold-setting {
+    display: grid;
+    gap: 0.5rem;
+}
+
+.fan-speed-slider {
+    width: 100%;
+    height: 10px;
+    -webkit-appearance: none;
+    appearance: none;
+    background: #2f7f8d;
+    /* spójnie ze sliderami jasności */
+    border-radius: 5px;
+    outline: none;
+}
+
+.fan-speed-slider::-webkit-slider-thumb {
+    -webkit-appearance: none;
+    appearance: none;
+    width: 20px;
+    height: 20px;
+    background: var(--accent);
+    border-radius: 50%;
+    cursor: pointer;
+}
+
+.fan-status {
+    text-align: center;
+}
+
+.status-indicator {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 1rem;
+}
+
+.fan-icon {
+    width: 40px;
+    height: 40px;
+    border: 3px solid var(--accent);
+    border-radius: 50%;
+    position: relative;
+    animation: spin 2s linear infinite;
+    opacity: 0.5;
+
+    .fan-icon-small {
+        width: 22px;
+        height: 22px;
+        border-width: 2px;
+        display: inline-block;
+        vertical-align: middle;
+    }
+}
+
+.fan-icon.active {
+    opacity: 1;
+}
+
+@keyframes spin {
+    from {
+        transform: rotate(0deg);
+    }
+
+    to {
+        transform: rotate(360deg);
+    }
+}
+
+/* Responsywne breakpointy */
+@media (max-width: 480px) {
+    html {
+        font-size: 14px;
+    }
+
+    .container {
+        padding: 0.5rem;
+    }
+
+    header {
+        flex-direction: column;
+        text-align: center;
+    }
+
+    .threshold-setting {
+        grid-template-columns: 1fr;
+    }
+
+    .time-setting,
+    .transition-setting {
+        grid-template-columns: 1fr;
+    }
+
+    .global-brightness {
+        grid-template-columns: 1fr;
+        text-align: center;
+    }
+
+    /* Fan temp editor: jeden słupek na bardzo małych ekranach */
+    .fan-temp-editor {
+        grid-template-columns: 1fr;
+    }
+}
+
+@media (max-width: 768px) {
+    .chart-container {
+        height: min(300px, 40vh);
+    }
+
+    .groups-container {
+        grid-template-columns: 1fr;
+    }
+
+    .fan-thresholds {
+        gap: 1rem;
+    }
+
+    /* Na mniejszych ekranach ustaw pola czasu w Grupach pionowo */
+    .group-timing {
+        grid-template-columns: 1fr;
+    }
+
+    /* Fan temp editor: dwie kolumny na mniejszych ekranach */
+    .fan-temp-editor {
+        grid-template-columns: repeat(2, 1fr);
+    }
+}
+
+@media (min-width: 769px) and (max-width: 1024px) {
+    .channels-grid {
+        grid-template-columns: repeat(auto-fit, minmax(250px, 1fr));
+    }
+
+    /* Fan temp editor: trzy kolumny na tabletach/średnich ekranach */
+    .fan-temp-editor {
+        grid-template-columns: repeat(3, 1fr);
+    }
+}
+
+/* Poprawki dostępności */
+@media (prefers-reduced-motion: reduce) {
+    .channel-card:hover {
+        transform: none;
+    }
+
+    .fan-icon {
+        animation: none;
+    }
+}
+
+/* Tryb wysokiego kontrastu */
+@media (prefers-contrast: high) {
+    :root {
+        --primary-dark: #000000;
+        --primary: #003366;
+        --primary-light: #0066cc;
+        --accent: #00ffff;
+        --background: #000000;
+        --text: #ffffff;
+        --card-bg: #000000;
+    }
+}
+
+/* Style dla kart kontrolnych */
+.control-card {
+    background: var(--card-bg);
+    padding: 1.5rem;
+    border-radius: 10px;
+    border: 1px solid var(--primary-light);
+    margin-top: 1rem;
+    margin-bottom: 1.5rem;
+}
+
+#fan-thresholds-list {
+    color: var(--text);
+}
+
+.control-card h2 {
+    color: var(--accent);
+    margin-bottom: 1rem;
+    font-size: clamp(1.25rem, 2vw, 1.5rem);
+}
+
+.channels-section {
+    margin-bottom: 1.5rem;
+}
+
+.channels-section h2 {
+    color: var(--accent);
+    margin-bottom: 1rem;
+    font-size: clamp(1.25rem, 2vw, 1.5rem);
+}
+
+.global-controls {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 150px), 1fr));
+    gap: 1rem;
+    align-items: center;
+}
+
+/* Status tab */
+.status-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+    gap: 1rem;
+}
+
+.status-card {
+    background: var(--card-bg);
+    padding: 1.25rem;
+    border-radius: 10px;
+    border: 1px solid var(--primary-light);
+    color: var(--text);
+}
+
+.status-card h2 {
+    color: var(--accent);
+    margin-bottom: 0.75rem;
+}
+
+.status-row {
+    display: flex;
+    justify-content: space-between;
+    padding: 0.25rem 0;
+}
+
+.status-row span {
+    color: var(--muted-text);
+}
+
+.status-row strong {
+    color: var(--text);
+    font-weight: 600;
+}
+
+/* Kolorowanie skrótu Harmonogramu wg kanałów */
+.status-card #st-schedule .schedule-row span:first-child {
+    font-weight: 600;
+}
+
+.status-card #st-schedule .schedule-row span:nth-child(2),
+.status-card #st-schedule .schedule-row span:nth-child(3) {
+    color: var(--text);
+}
+
+.status-card #st-schedule .schedule-row.ch-1 span {
+    color: var(--ch-white);
+}
+
+.status-card #st-schedule .schedule-row.ch-2 span {
+    color: var(--ch-royal-blue);
+}
+
+.status-card #st-schedule .schedule-row.ch-3 span {
+    color: var(--ch-cyan);
+}
+
+.status-card #st-schedule .schedule-row.ch-4 span {
+    color: var(--ch-blue);
+}
+
+.status-card #st-schedule .schedule-row.ch-5 span {
+    color: var(--ch-uv);
+}
+
+.status-card #st-schedule .schedule-row.ch-6 span {
+    color: var(--ch-violet);
+}
+
+.status-card #st-schedule .schedule-row.ch-7 span {
+    color: var(--ch-green);
+}
+
+.status-card #st-schedule .schedule-row.ch-8 span {
+    color: var(--ch-purple);
+}
+
+.status-card #st-schedule .schedule-row.ch-9 span {
+    color: var(--ch-red);
+}
+
+.status-card #st-schedule .schedule-row.ch-10 span {
+    color: var(--ch-amber);
+}
+
+.status-card #st-schedule .schedule-row.ch-11 span {
+    color: var(--ch-deep-red);
+}
+
+.fan-temp-editor {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 0.5rem;
+}
+
+.temp-field {
+    display: grid;
+    gap: 0.25rem;
+}
+
+.field-error {
+    color: #ff8080;
+    font-size: 0.8rem;
+}
+
+.input-hint {
+    margin-top: 0.5rem;
+    font-size: 0.85rem;
+    opacity: 0.9;
+}
+
+input.invalid {
+    border-color: #ff5c5c !important;
+    box-shadow: 0 0 0 1px #ff5c5c33;
+}
+
+/* Progi temperatur – inputy spójne ze stylem (jak w Grupach) */
+.fan-temp-editor input[type="number"],
+.fan-temp-editor input[type="text"] {
+    background: var(--primary-dark);
+    border: 1px solid var(--primary-light);
+    color: var(--text);
+    padding: 0.45rem 0.65rem;
+    border-radius: 8px;
+    font-weight: 600;
+    font-size: clamp(1rem, 1.7vw, 1.35rem);
+    line-height: 1.2;
+    width: 100%;
+    min-width: 90px;
+    caret-color: var(--accent);
+    transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.fan-temp-editor input[type="number"]::placeholder,
+.fan-temp-editor input[type="text"]::placeholder {
+    color: var(--muted-text);
+}
+
+.fan-temp-editor input[type="number"]:focus,
+.fan-temp-editor input[type="text"]:focus {
+    outline: none;
+    border-color: var(--accent);
+    box-shadow: 0 0 0 2px rgba(0, 212, 255, 0.25);
+}
+
+/* Ukryj spinnery w number (webkit) dla czystszego wyglądu */
+.fan-temp-editor input[type="number"]::-webkit-outer-spin-button,
+.fan-temp-editor input[type="number"]::-webkit-inner-spin-button {
+    -webkit-appearance: none;
+    margin: 0;
+}
+
+/* Firefox */
+.fan-temp-editor input[type="number"] {
+    appearance: textfield;
+    -moz-appearance: textfield;
+}
+
+.schedule-row {
+    display: grid;
+    grid-template-columns: 2fr 2fr 1fr;
+    gap: 0.5rem;
+    padding: 0.25rem 0;
+}
+
+/* Toasts */
+.toast-container {
+    position: fixed;
+    bottom: 1rem;
+    right: 1rem;
+    display: grid;
+    gap: 0.5rem;
+    z-index: 9999;
+}
+
+.toast {
+    background: rgba(0, 0, 0, 0.8);
+    color: #fff;
+    padding: 0.6rem 0.9rem;
+    border-radius: 6px;
+    border: 1px solid var(--primary-light);
+    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.3);
+    min-width: 180px;
+}
+
+.toast.success {
+    border-color: var(--success);
+}
+
+.toast.error {
+    border-color: #ff5c5c;
+}
+
+.sparkline {
+    margin-top: 0.75rem;
+    background: rgba(0, 0, 0, 0.15);
+    border: 1px solid var(--primary-light);
+    border-radius: 6px;
+    padding: 0.5rem;
+}
+
+.sparkline svg {
+    width: 100%;
+    height: 70px;
+    display: block;
+}
+
+.sparkline-caption {
+    margin-top: 0.25rem;
+    font-size: 0.8rem;
+    opacity: 0.8;
+}
+
+/* Efekty */
+.effects-grid {
+    display: grid;
+    grid-template-columns: 1fr;
+    /* pionowo */
+    gap: 1rem;
+}
+
+.effect-item {
+    background: var(--card-bg);
+    border: 1px solid var(--primary-light);
+    border-radius: 10px;
+    padding: 1rem 1.25rem;
+}
+
+.effect-header h3 {
+    color: var(--accent);
+    margin-bottom: .75rem;
+}
+
+.effect-controls {
+    display: grid;
+    gap: .75rem;
+}
+
+.effect-row {
+    display: grid;
+    grid-template-columns: minmax(120px, auto) 1fr;
+    align-items: center;
+    gap: .75rem;
+}
+
+.effect-actions {
+    display: flex;
+    gap: .5rem;
+}
+
+/* Kanały w efektach spójne ze stylem grup */
+.effect-item .channel-select {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
+    gap: 0.5rem;
+    background: var(--primary-dark);
+    border: 1px solid var(--primary-light);
+    border-radius: 8px;
+    padding: 0.75rem;
+}
+
+.effect-item .channel-select label {
+    color: var(--muted-text);
+}
+
+/* Ujednolicone tło toru suwaka intensywności efektu */
+.effect-intensity {
+    -webkit-appearance: none;
+    appearance: none;
+    width: 100%;
+    height: 10px;
+    background: #2f7f8d;
+    border-radius: 5px;
+    outline: none;
+}
+
+.effect-intensity::-webkit-slider-thumb {
+    -webkit-appearance: none;
+    width: 20px;
+    height: 20px;
+    background: var(--accent);
+    border-radius: 50%;
+    cursor: pointer;
+}
+
+/* Status księżyca */
+.moon-status {
+    display: flex;
+    align-items: center;
+    gap: .75rem;
+}
+
+.moon-icon {
+    width: 28px;
+    height: 28px;
+    border-radius: 50%;
+    background: radial-gradient(circle at 30% 30%, #fff, #cbd5e1 60%, #64748b);
+    box-shadow: inset 0 0 6px rgba(0, 0, 0, .4);
+}
+
+.moon-texts {
+    display: grid;
+    gap: .1rem;
+    color: var(--text);
+}
+
+.moon-phase {
+    color: var(--accent);
+    font-weight: 600;
+}
+
+.moon-rise-set,
+.moon-last-sync {
+    color: var(--muted-text);
+    font-size: .9rem;
+}
+
+.moon-activity {
+    display: flex;
+    align-items: center;
+    gap: 0.35rem;
+    font-size: .85rem;
+    color: var(--muted-text);
+}
+
+.effect-status {
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+    flex-wrap: wrap;
+    font-size: .9rem;
+    color: var(--muted-text);
+}
+
+.effect-status div {
+    display: flex;
+    align-items: center;
+    gap: 0.25rem;
+}
+
+.effect-badge,
+.moon-badge-active {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    padding: 0.15rem 0.65rem;
+    border-radius: 999px;
+    background: rgba(255, 255, 255, 0.12);
+    color: var(--muted-text);
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    transition: background .25s ease, color .25s ease;
+}
+
+.effect-badge.on,
+.moon-badge-active.on {
+    background: var(--accent);
+    color: #0f172a;
+}
+
+/* Inputy w panelu Efekty – takie jak Czas Przejścia */
+.effect-controls input[type="number"],
+.effect-controls input[type="time"],
+.effect-controls input[type="text"] {
+    background: var(--primary-dark);
+    border: 1px solid var(--primary-light);
+    color: var(--text);
+    padding: 0.55rem 0.75rem;
+    border-radius: 10px;
+    transition: border-color .2s ease, box-shadow .2s ease;
+}
+
+.effect-controls input[type="time"]::-webkit-calendar-picker-indicator {
+    filter: invert(1) brightness(1.3);
+    opacity: 0.9;
+}
+
+/* Ogólny przełącznik toggle (dla Losowe wywołanie) */
+.toggle {
+    display: inline-flex;
+    align-items: center;
+}
+
+.toggle-input {
+    position: absolute;
+    opacity: 0;
+    width: 0;
+    height: 0;
+}
+
+.toggle-label {
+    --w: 44px;
+    --h: 24px;
+    --p: 3px;
+    display: inline-block;
+    position: relative;
+    cursor: pointer;
+    width: var(--w);
+    height: var(--h);
+}
+
+.toggle-label::before {
+    content: "";
+    position: absolute;
+    left: 0;
+    top: 0;
+    width: 100%;
+    height: 100%;
+    border-radius: calc(var(--h)/2);
+    background: var(--primary-dark);
+    border: 1px solid var(--primary-light);
+    transition: background-color .2s ease, border-color .2s ease, box-shadow .2s ease;
+}
+
+.toggle-label::after {
+    content: "";
+    position: absolute;
+    top: var(--p);
+    left: var(--p);
+    width: calc(var(--h) - 2*var(--p));
+    height: calc(var(--h) - 2*var(--p));
+    background: #fff;
+    border-radius: 50%;
+    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.4);
+    transition: transform .2s ease;
+}
+
+.toggle-input:checked+.toggle-label::before {
+    background: var(--accent);
+    border-color: var(--accent);
+    box-shadow: 0 0 0 2px rgba(0, 212, 255, .15);
+}
+
+.toggle-input:checked+.toggle-label::after {
+    transform: translateX(calc(var(--w) - var(--h)));
+}
+
+.toggle-input:focus-visible+.toggle-label::before {
+    box-shadow: 0 0 0 2px rgba(0, 212, 255, .35);
+}
+
+.toggle-input:disabled+.toggle-label {
+    opacity: .6;
+    cursor: not-allowed;
+}
+
+/* Zakładki */
+.tab-nav {
+    display: flex;
+    gap: .5rem;
+    padding: .75rem 1rem;
+}
+
+.tab-btn {
+    background: transparent;
+    color: var(--text);
+    border: 1px solid var(--primary-light);
+    padding: .5rem .9rem;
+    border-radius: 8px;
+    cursor: pointer;
+}
+
+.tab-btn.active {
+    background: var(--primary);
+    border-color: var(--accent);
+}
+
+.tab-content {
+    display: none;
+}
+
+.tab-content.active {
+    display: block;
+}
+
+/* Nowe style dla wentylatora ON/OFF */
+.fan-card .fan-status {
+    display: flex;
+    flex-direction: column;
+    gap: 1rem;
+    margin-bottom: 1.5rem;
+}
+
+.fan-card .fan-status>div {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    font-size: 1.1rem;
+}
+
+.fan-card .fa-fan.spinning {
+    animation: spin 1s linear infinite;
+}
+
+@keyframes spin {
+    from {
+        transform: rotate(0deg);
+    }
+
+    to {
+        transform: rotate(360deg);
+    }
+}
+
+.fan-card .fan-controls {
+    border-top: 1px solid var(--primary-light);
+    padding-top: 1rem;
+}
+
+.fan-card .temp-threshold-control {
+    margin-bottom: 1rem;
+}
+
+.fan-card .threshold-input {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    margin-top: 0.5rem;
+}
+
+.fan-card .temp-threshold {
+    width: 80px;
+    padding: 0.5rem;
+    border: 1px solid var(--primary-light);
+    border-radius: 4px;
+    /* tło spójne z innymi kontrolkami (np. time/number w grupach) */
+    background: var(--primary-dark);
+    color: var(--text);
+    text-align: center;
+}
+
+.fan-card .manual-buttons {
+    display: flex;
+    gap: 0.5rem;
+    margin-top: 0.5rem;
+}
+
+.fan-card .btn-fan-on,
+.fan-card .btn-fan-off {
+    padding: 0.5rem 1rem;
+    border: none;
+    border-radius: 4px;
+    cursor: pointer;
+    font-weight: 600;
+    transition: all 0.2s ease;
+}
+
+.fan-card .btn-fan-on {
+    /* taki sam charakter jak "Dodaj Grupę" (control-btn) */
+    background: var(--primary);
+    color: var(--text);
+}
+
+.fan-card .btn-fan-on:hover {
+    background: var(--primary-light);
+}
+
+.fan-card .btn-fan-off {
+    /* jak przycisk Usuń grupę (danger) */
+    background: #8b1e1e;
+    color: var(--text);
+}
+
+.fan-card .btn-fan-off:hover {
+    background: #b32525;
+}
+
+.fan-card .save-indicator {
+    margin-top: 1rem;
+    padding: 0.5rem;
+    background: var(--primary-light);
+    border-radius: 4px;
+    text-align: center;
+    color: var(--accent);
+}
+
+/* Spójny kolor tekstu i etykiet w kartach wentylatora */
+.fan-card {
+    color: var(--text);
+}
+
+.fan-card label {
+    color: var(--muted-text);
+}
+
+/* Wentylator obudowy – badge trybu */
+.cover-fan-card {
+    margin-top: 1rem;
+}
+
+.cover-fan-cycle-badge {
+    display: inline-block;
+    padding: 2px 10px;
+    border-radius: 12px;
+    font-size: .78em;
+    font-weight: 600;
+    letter-spacing: .04em;
+    text-transform: uppercase;
+}
+
+.badge-manual {
+    background: #334155;
+    color: #94a3b8;
+}
+
+.badge-cycle {
+    background: #1e4034;
+    color: #34d399;
+}
+
+.cover-fan-card .cover-fan-speed-slider {
+    width: 100%;
+    max-width: 260px;
+    margin-right: 8px;
+    vertical-align: middle;
+}
+
+.cover-fan-card .cover-fan-speed-label {
+    font-weight: 600;
+    min-width: 42px;
+    display: inline-block;
+}

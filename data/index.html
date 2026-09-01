@@ -1,0 +1,682 @@
+<!DOCTYPE html>
+<html lang="pl">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Sterowanie Oświetleniem</title>
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg">
+    <link rel="stylesheet" href="styles.css">
+</head>
+
+<body>
+    <nav class="tab-nav">
+        <button class="tab-btn active" data-tab="lights" onclick="showTab('lights')">Oświetlenie</button>
+        <button class="tab-btn" data-tab="groups" onclick="showTab('groups')">Grupy</button>
+        <button class="tab-btn" data-tab="effects" onclick="showTab('effects')">Efekty</button>
+        <button class="tab-btn" data-tab="fan" onclick="showTab('fan')">Wentylator</button>
+        <button class="tab-btn" data-tab="status" onclick="showTab('status')">Status</button>
+    </nav>
+
+    <!-- Zakładka Oświetlenie -->
+    <div class="tab-content active" id="lights">
+        <div class="container">
+            <header>
+                <h1>Sterowanie Oświetleniem</h1>
+            </header>
+
+            <div class="chart-card">
+                <h2>Wykres harmonogramu</h2>
+                <div class="chart-container">
+                    <div class="chart-timeline">
+                        <div class="chart-legend" id="chartLegend"></div>
+                        <svg id="timelineChart" width="100%" height="100%">
+                            <defs>
+                                <clipPath id="chart-area">
+                                    <rect x="30" y="0" width="800" height="300"></rect>
+                                </clipPath>
+                            </defs>
+                            <g class="chart-grid"></g>
+                            <g class="chart-lines" clip-path="url(#chart-area)"></g>
+                            <g class="chart-points" clip-path="url(#chart-area)"></g>
+                        </svg>
+                        <div class="brightness-axis"></div>
+                        <div class="time-axis"></div>
+                        <div class="chart-controls">
+                            <button class="chart-btn" id="zoomIn" title="Powiększ">＋</button>
+                            <button class="chart-btn" id="zoomOut" title="Pomniejsz">－</button>
+                            <button class="chart-btn" id="resetZoom" title="Reset">⟲</button>
+                        </div>
+                    </div>
+                </div>
+                <div class="chart-tooltip" style="display: none;"></div>
+            </div>
+
+            <div class="control-card">
+                <h2>Kontrole globalne</h2>
+                <div class="global-controls">
+                    <button id="all-on" class="control-btn">Wszystkie Włącz</button>
+                    <button id="all-off" class="control-btn danger">Wszystkie Wyłącz</button>
+                    <button id="schedule-apply" class="control-btn">Harmonogram</button>
+                    <div class="global-brightness">
+                        <label>Globalna jasność:</label>
+                        <input type="range" min="0" max="100" value="100" id="global-brightness-slider">
+                        <span id="global-brightness-value">100%</span>
+                    </div>
+                </div>
+                <div class="input-hint">
+                    Wszystkie Wyłącz = globalny mute (0%) i zatrzymanie świecenia/harmonogramu. Wszystkie Włącz =
+                    odmutuj i przywróć zapisane poziomy.
+                    Harmonogram = odmutuj, usuń ręczne nadpisanie i zastosuj harmonogram natychmiast.
+                </div>
+                <div class="save-indicator" id="lights-save-indicator" aria-live="polite" title="Status zapisu"
+                    style="display:none;"></div>
+            </div>
+
+            <div class="channels-section">
+                <h2>Kanały oświetlenia</h2>
+                <div class="channels-grid">
+                    <!-- White Light -->
+                    <div class="channel-card" data-channel="1">
+                        <h3>White</h3>
+                        <div class="channel-controls">
+                            <input type="range" min="0" max="100" value="0" class="brightness-slider">
+                            <div class="brightness-value">0%</div>
+                            <div class="timing-controls">
+                                <div class="time-setting">
+                                    <label>Włącz:</label>
+                                    <input type="time" class="time-on">
+                                </div>
+                                <div class="time-setting">
+                                    <label>Wyłącz:</label>
+                                    <input type="time" class="time-off">
+                                </div>
+                                <div class="transition-setting">
+                                    <label>Czas przejścia (min):</label>
+                                    <input type="number" min="0" max="120" value="30" class="transition-time">
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Royal Blue -->
+                    <div class="channel-card" data-channel="2">
+                        <h3>Royal Blue (450nm)</h3>
+                        <div class="channel-controls">
+                            <input type="range" min="0" max="100" value="0" class="brightness-slider">
+                            <div class="brightness-value">0%</div>
+                            <div class="timing-controls">
+                                <div class="time-setting">
+                                    <label>Włącz:</label>
+                                    <input type="time" class="time-on">
+                                </div>
+                                <div class="time-setting">
+                                    <label>Wyłącz:</label>
+                                    <input type="time" class="time-off">
+                                </div>
+                                <div class="transition-setting">
+                                    <label>Czas przejścia (min):</label>
+                                    <input type="number" min="0" max="120" value="30" class="transition-time">
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Cyan -->
+                    <div class="channel-card" data-channel="3">
+                        <h3>Cyan (490nm)</h3>
+                        <div class="channel-controls">
+                            <input type="range" min="0" max="100" value="0" class="brightness-slider">
+                            <div class="brightness-value">0%</div>
+                            <div class="timing-controls">
+                                <div class="time-setting">
+                                    <label>Włącz:</label>
+                                    <input type="time" class="time-on">
+                                </div>
+                                <div class="time-setting">
+                                    <label>Wyłącz:</label>
+                                    <input type="time" class="time-off">
+                                </div>
+                                <div class="transition-setting">
+                                    <label>Czas przejścia (min):</label>
+                                    <input type="number" min="0" max="120" value="30" class="transition-time">
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Blue -->
+                    <div class="channel-card" data-channel="4">
+                        <h3>Blue (470nm)</h3>
+                        <div class="channel-controls">
+                            <input type="range" min="0" max="100" value="0" class="brightness-slider">
+                            <div class="brightness-value">0%</div>
+                            <div class="timing-controls">
+                                <div class="time-setting">
+                                    <label>Włącz:</label>
+                                    <input type="time" class="time-on">
+                                </div>
+                                <div class="time-setting">
+                                    <label>Wyłącz:</label>
+                                    <input type="time" class="time-off">
+                                </div>
+                                <div class="transition-setting">
+                                    <label>Czas przejścia (min):</label>
+                                    <input type="number" min="0" max="120" value="30" class="transition-time">
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- UV -->
+                    <div class="channel-card" data-channel="5">
+                        <h3>Deep Red (660nm)</h3>
+                        <div class="channel-controls">
+                            <input type="range" min="0" max="100" value="0" class="brightness-slider">
+                            <div class="brightness-value">0%</div>
+                            <div class="timing-controls">
+                                <div class="time-setting">
+                                    <label>Włącz:</label>
+                                    <input type="time" class="time-on">
+                                </div>
+                                <div class="time-setting">
+                                    <label>Wyłącz:</label>
+                                    <input type="time" class="time-off">
+                                </div>
+                                <div class="transition-setting">
+                                    <label>Czas przejścia (min):</label>
+                                    <input type="number" min="0" max="120" value="30" class="transition-time">
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Violet -->
+                    <div class="channel-card" data-channel="6">
+                        <h3>Violet (430nm)</h3>
+                        <div class="channel-controls">
+                            <input type="range" min="0" max="100" value="0" class="brightness-slider">
+                            <div class="brightness-value">0%</div>
+                            <div class="timing-controls">
+                                <div class="time-setting">
+                                    <label>Włącz:</label>
+                                    <input type="time" class="time-on">
+                                </div>
+                                <div class="time-setting">
+                                    <label>Wyłącz:</label>
+                                    <input type="time" class="time-off">
+                                </div>
+                                <div class="transition-setting">
+                                    <label>Czas przejścia (min):</label>
+                                    <input type="number" min="0" max="120" value="30" class="transition-time">
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Green -->
+                    <div class="channel-card" data-channel="7">
+                        <h3>Green (520nm)</h3>
+                        <div class="channel-controls">
+                            <input type="range" min="0" max="100" value="0" class="brightness-slider">
+                            <div class="brightness-value">0%</div>
+                            <div class="timing-controls">
+                                <div class="time-setting">
+                                    <label>Włącz:</label>
+                                    <input type="time" class="time-on">
+                                </div>
+                                <div class="time-setting">
+                                    <label>Wyłącz:</label>
+                                    <input type="time" class="time-off">
+                                </div>
+                                <div class="transition-setting">
+                                    <label>Czas przejścia (min):</label>
+                                    <input type="number" min="0" max="120" value="30" class="transition-time">
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Purple -->
+                    <div class="channel-card" data-channel="8">
+                        <h3>Purple (415nm)</h3>
+                        <div class="channel-controls">
+                            <input type="range" min="0" max="100" value="0" class="brightness-slider">
+                            <div class="brightness-value">0%</div>
+                            <div class="timing-controls">
+                                <div class="time-setting">
+                                    <label>Włącz:</label>
+                                    <input type="time" class="time-on">
+                                </div>
+                                <div class="time-setting">
+                                    <label>Wyłącz:</label>
+                                    <input type="time" class="time-off">
+                                </div>
+                                <div class="transition-setting">
+                                    <label>Czas przejścia (min):</label>
+                                    <input type="number" min="0" max="120" value="30" class="transition-time">
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Red -->
+                    <div class="channel-card" data-channel="9">
+                        <h3>Red (660nm)</h3>
+                        <div class="channel-controls">
+                            <input type="range" min="0" max="100" value="0" class="brightness-slider">
+                            <div class="brightness-value">0%</div>
+                            <div class="timing-controls">
+                                <div class="time-setting">
+                                    <label>Włącz:</label>
+                                    <input type="time" class="time-on">
+                                </div>
+                                <div class="time-setting">
+                                    <label>Wyłącz:</label>
+                                    <input type="time" class="time-off">
+                                </div>
+                                <div class="transition-setting">
+                                    <label>Czas przejścia (min):</label>
+                                    <input type="number" min="0" max="120" value="30" class="transition-time">
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Amber -->
+                    <div class="channel-card" data-channel="10">
+                        <h3>Amber (590nm)</h3>
+                        <div class="channel-controls">
+                            <input type="range" min="0" max="100" value="0" class="brightness-slider">
+                            <div class="brightness-value">0%</div>
+                            <div class="timing-controls">
+                                <div class="time-setting">
+                                    <label>Włącz:</label>
+                                    <input type="time" class="time-on">
+                                </div>
+                                <div class="time-setting">
+                                    <label>Wyłącz:</label>
+                                    <input type="time" class="time-off">
+                                </div>
+                                <div class="transition-setting">
+                                    <label>Czas przejścia (min):</label>
+                                    <input type="number" min="0" max="120" value="30" class="transition-time">
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+
+
+                    <!-- Deep Red -->
+                    <div class="channel-card" data-channel="11">
+                        <h3>UV (395nm)</h3>
+                        <div class="channel-controls">
+                            <input type="range" min="0" max="100" value="0" class="brightness-slider">
+                            <div class="brightness-value">0%</div>
+                            <div class="timing-controls">
+                                <div class="time-setting">
+                                    <label>Włącz:</label>
+                                    <input type="time" class="time-on">
+                                </div>
+                                <div class="time-setting">
+                                    <label>Wyłącz:</label>
+                                    <input type="time" class="time-off">
+                                </div>
+                                <div class="transition-setting">
+                                    <label>Czas przejścia (min):</label>
+                                    <input type="number" min="0" max="120" value="30" class="transition-time">
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Zakładka Grup -->
+    <div class="tab-content" id="groups" style="display: none;">
+        <div class="container">
+            <header>
+                <h1>Zarządzanie Grupami</h1>
+            </header>
+            <div class="groups-list">
+                <!-- Grupy będą dodawane dynamicznie przez JavaScript -->
+            </div>
+            <button id="add-group" class="control-btn">Dodaj Grupę</button>
+        </div>
+    </div>
+
+    <!-- Zakładka Wentylatora -->
+    <div class="tab-content" id="fan" style="display: none;">
+        <div class="container">
+            <header>
+                <h1>Sterowanie Wentylatorem</h1>
+            </header>
+
+            <!-- Placeholder for FanComponent - will be replaced by components.js -->
+            <div id="fan-component-container"></div>
+        </div>
+    </div>
+
+    <!-- Zakładka Efekty -->
+    <div class="tab-content" id="effects" style="display: none;">
+        <div class="container">
+            <header>
+                <h1>Efekty</h1>
+            </header>
+
+            <div class="control-card">
+                <h2>Panele efektów</h2>
+                <div class="effects-grid">
+                    <!-- Moon phases effect -->
+                    <div class="effect-item" id="effect-moon">
+                        <div class="effect-header">
+                            <h3>Fazy księżyca</h3>
+                        </div>
+                        <div class="effect-controls">
+                            <div class="effect-row">
+                                <label>Włącz:</label>
+                                <div class="effect-actions">
+                                    <button class="control-btn" data-action="enable">Włącz</button>
+                                    <button class="control-btn danger" data-action="disable">Wyłącz</button>
+                                </div>
+                            </div>
+                            <div class="effect-row">
+                                <label>Intensywność:</label>
+                                <input type="range" min="0" max="100" value="50" class="effect-intensity">
+                            </div>
+                            <div class="effect-row">
+                                <label>Kanały:</label>
+                                <div class="channel-select" data-role="channels"></div>
+                            </div>
+                            <div class="effect-row">
+                                <label>Status:</label>
+                                <div class="moon-status">
+                                    <div class="moon-icon" title="Aktualna faza"></div>
+                                    <div class="moon-texts">
+                                        <div class="moon-phase">Faza: --</div>
+                                        <div class="moon-rise-set">Wschód: --, Zachód: --</div>
+                                        <div class="moon-last-sync" title="Ostatnia synchronizacja">--</div>
+                                        <div class="moon-activity">Stan: <span
+                                                class="moon-badge-active effect-badge">--</span></div>
+                                    </div>
+                                    <div style="margin-left:auto;">
+                                        <button class="control-btn" data-action="sync-moon">Synchronizuj fazy</button>
+                                    </div>
+                                </div>
+                            </div>
+                            <div class="effect-row">
+                                <label>Początek nocy (min):</label>
+                                <input type="number" min="0" max="1439" step="1" value="1320" class="moon-night-start">
+                            </div>
+                            <div class="effect-row">
+                                <label>Koniec nocy (min):</label>
+                                <input type="number" min="0" max="1439" step="1" value="360" class="moon-night-end">
+                            </div>
+                            <div class="effect-row">
+                                <label>Transition (s):</label>
+                                <input type="number" min="0" max="600" step="1" value="30" class="moon-transition">
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Storm effect -->
+                    <div class="effect-item" id="effect-storm">
+                        <div class="effect-header">
+                            <h3>Efekt burzy</h3>
+                        </div>
+                        <div class="effect-controls">
+                            <div class="effect-row">
+                                <label>Włącz:</label>
+                                <div class="effect-actions">
+                                    <button class="control-btn" data-action="enable">Włącz</button>
+                                    <button class="control-btn danger" data-action="disable">Wyłącz</button>
+                                </div>
+                            </div>
+                            <div class="effect-row">
+                                <label>Intensywność:</label>
+                                <input type="range" min="0" max="100" value="20" class="effect-intensity">
+                            </div>
+                            <div class="effect-row">
+                                <label>Dni w miesiącu:</label>
+                                <input type="number" min="0" max="31" value="4" class="storm-days">
+                            </div>
+                            <div class="effect-row">
+                                <label>Czas burzy (min):</label>
+                                <input type="number" min="1" max="180" value="10" class="storm-duration">
+                            </div>
+                            <div class="effect-row">
+                                <label>Losowe wywołanie:</label>
+                                <div class="toggle">
+                                    <input type="checkbox" id="storm-random" class="toggle-input storm-random" checked>
+                                    <label for="storm-random" class="toggle-label"
+                                        aria-label="Losowe wywołanie"></label>
+                                </div>
+                            </div>
+                            <div class="effect-row">
+                                <label>Kanały:</label>
+                                <div class="channel-select" data-role="channels"></div>
+                            </div>
+                            <div class="effect-row">
+                                <label>Status:</label>
+                                <div class="effect-status">
+                                    <span class="effect-badge storm-badge">--</span>
+                                    <div>Następny start: <span class="storm-next">--:--</span></div>
+                                    <div>Pozostały czas: <span class="storm-remaining">--</span></div>
+                                </div>
+                            </div>
+                            <div class="effect-row">
+                                <label>Transition (s):</label>
+                                <input type="number" min="0" max="600" value="3" class="storm-transition">
+                            </div>
+                            <div class="effect-row">
+                                <label>Akcja:</label>
+                                <div class="effect-actions">
+                                    <button class="control-btn" data-action="trigger-now">Wywołaj teraz</button>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Clouds effect -->
+                    <div class="effect-item" id="effect-clouds">
+                        <div class="effect-header">
+                            <h3>Efekt chmur</h3>
+                        </div>
+                        <div class="effect-controls">
+                            <div class="effect-row">
+                                <label>Włącz:</label>
+                                <div class="effect-actions">
+                                    <button class="control-btn" data-action="enable">Włącz</button>
+                                    <button class="control-btn danger" data-action="disable">Wyłącz</button>
+                                </div>
+                            </div>
+                            <div class="effect-row">
+                                <label>Intensywność:</label>
+                                <input type="range" min="0" max="100" value="30" class="effect-intensity">
+                            </div>
+                            <div class="effect-row">
+                                <label>Dni w miesiącu:</label>
+                                <input type="number" min="0" max="31" value="8" class="clouds-days">
+                            </div>
+                            <div class="effect-row">
+                                <label>Czas trwania (min):</label>
+                                <input type="number" min="1" max="180" value="20" class="clouds-duration">
+                            </div>
+                            <div class="effect-row">
+                                <label>Losowe wywołanie:</label>
+                                <div class="toggle">
+                                    <input type="checkbox" id="clouds-random" class="toggle-input clouds-random"
+                                        checked>
+                                    <label for="clouds-random" class="toggle-label"
+                                        aria-label="Losowe wywołanie"></label>
+                                </div>
+                            </div>
+                            <div class="effect-row">
+                                <label>Kanały:</label>
+                                <div class="channel-select" data-role="channels"></div>
+                            </div>
+                            <div class="effect-row">
+                                <label>Status:</label>
+                                <div class="effect-status">
+                                    <span class="effect-badge clouds-badge">--</span>
+                                    <div>Następny start: <span class="clouds-next">--:--</span></div>
+                                    <div>Pozostały czas: <span class="clouds-remaining">--</span></div>
+                                </div>
+                            </div>
+                            <div class="effect-row">
+                                <label>Transition (s):</label>
+                                <input type="number" min="0" max="600" value="6" class="clouds-transition">
+                            </div>
+                            <div class="effect-row">
+                                <label>Akcja:</label>
+                                <div class="effect-actions">
+                                    <button class="control-btn" data-action="trigger-now">Wywołaj teraz</button>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Zakładka Status -->
+    <div class="tab-content" id="status" style="display: none;">
+        <div class="container">
+            <header>
+                <h1>Status urządzenia</h1>
+            </header>
+            <div class="status-grid">
+                <div class="status-card">
+                    <h2>Energia</h2>
+                    <div class="status-row"><span>Moc chwilowa:</span><strong id="st-power">-- W</strong></div>
+                    <div class="status-row"><span>Energia dzienna:</span><strong id="st-daily">-- Wh</strong></div>
+                    <div class="status-row"><span>Energia całkowita:</span><strong id="st-total">-- Wh</strong></div>
+                    <div class="status-row"><span>Energia całkowita (kWh):</span><strong id="st-total-kwh">--
+                            kWh</strong></div>
+                    <div class="sparkline">
+                        <svg id="st-energy-sparkline"></svg>
+                        <div class="sparkline-caption">Historia energii dziennej (bieżąca sesja)</div>
+                    </div>
+                </div>
+                <div class="status-card">
+                    <h2>Wentylator</h2>
+                    <div class="status-row"><span>Aktualna temperatura:</span><strong id="st-fan-temp">--.-°C</strong>
+                    </div>
+                    <div class="status-row"><span>Stan:</span><strong id="st-fan-state">WYŁĄCZONY</strong></div>
+                    <div class="status-row"><span>Próg temperatury:</span><strong id="st-fan-threshold">--°C</strong>
+                    </div>
+                    <div class="status-row"><span>Tryb:</span>
+                        <strong>ON/OFF</strong>
+                        <span style="display:inline-block; margin-left:8px;">
+                            <div class="fan-icon fan-icon-small" id="st-fan-icon"></div>
+                        </span>
+                    </div>
+                </div>
+                <div class="status-card">
+                    <h2>Harmonogram (skrót)</h2>
+                    <div id="st-schedule"></div>
+                </div>
+                <div class="status-card">
+                    <h2>Sieć WiFi</h2>
+                    <div class="status-row"><span>Tryb:</span><strong id="wifi-mode">--</strong></div>
+                    <div class="status-row"><span>Połączenie:</span><strong id="wifi-connected">--</strong></div>
+                    <div class="status-row"><span>IP:</span><strong id="wifi-ip">--</strong></div>
+                    <div class="status-row"><span>MQTT:</span><strong id="mqtt-connected">--</strong></div>
+
+                    <div class="time-setting" style="margin-top: 10px;">
+                        <label>SSID</label>
+                        <input type="text" id="wifi-ssid" placeholder="Nazwa sieci WiFi">
+                    </div>
+                    <div class="time-setting" style="margin-top: 8px;">
+                        <label>Hasło</label>
+                        <input type="password" id="wifi-password" placeholder="Hasło WiFi">
+                    </div>
+                    <div class="time-setting" style="margin-top: 8px; display:flex; align-items:center; gap:8px;">
+                        <input type="checkbox" id="wifi-dhcp" checked>
+                        <label for="wifi-dhcp">DHCP</label>
+                    </div>
+                    <div class="time-setting" style="margin-top: 8px;">
+                        <label>Static IP</label>
+                        <input type="text" id="wifi-static-ip" placeholder="192.168.1.50">
+                    </div>
+                    <div class="time-setting" style="margin-top: 8px;">
+                        <label>Gateway</label>
+                        <input type="text" id="wifi-gateway" placeholder="192.168.1.1">
+                    </div>
+                    <div class="time-setting" style="margin-top: 8px;">
+                        <label>Maska</label>
+                        <input type="text" id="wifi-subnet" placeholder="255.255.255.0">
+                    </div>
+
+                    <hr style="margin: 12px 0; opacity: .25;">
+                    <div class="time-setting" style="margin-top: 8px; display:flex; align-items:center; gap:8px;">
+                        <input type="checkbox" id="mqtt-enabled">
+                        <label for="mqtt-enabled">Włącz MQTT</label>
+                    </div>
+                    <div class="time-setting" style="margin-top: 8px;">
+                        <label>MQTT Host</label>
+                        <input type="text" id="mqtt-host" placeholder="192.168.1.10">
+                    </div>
+                    <div class="time-setting" style="margin-top: 8px;">
+                        <label>MQTT Port</label>
+                        <input type="number" id="mqtt-port" min="1" max="65535" value="1883">
+                    </div>
+                    <div class="time-setting" style="margin-top: 8px;">
+                        <label>MQTT User</label>
+                        <input type="text" id="mqtt-user" placeholder="opcjonalnie">
+                    </div>
+                    <div class="time-setting" style="margin-top: 8px;">
+                        <label>MQTT Password</label>
+                        <input type="password" id="mqtt-password" placeholder="opcjonalnie">
+                    </div>
+                    <div class="time-setting" style="margin-top: 8px;">
+                        <label>MQTT Topic bazowy</label>
+                        <input type="text" id="mqtt-topic" placeholder="reef/lamp">
+                    </div>
+
+                    <div class="global-controls" style="margin-top: 10px;">
+                        <button id="wifi-save" class="control-btn">Zapisz WiFi + MQTT</button>
+                        <button id="wifi-reconnect" class="control-btn">Połącz ponownie</button>
+                        <button id="factory-reset" class="control-btn danger">Factory Reset</button>
+                    </div>
+                    <div class="save-indicator" id="wifi-status" style="display:none;"></div>
+                </div>
+                <div class="status-card">
+                    <h2>Aktualizacja OTA</h2>
+                    <div class="status-row"><span>Wersja:</span><strong id="ota-version">--</strong></div>
+                    <div class="status-row"><span>Build:</span><strong id="ota-build">--</strong></div>
+                    <div class="status-row"><span>Status:</span><strong id="ota-state">--</strong></div>
+                    <div class="status-row"><span>Plik:</span><strong id="ota-file">--</strong></div>
+                    <div class="status-row"><span>Bajty:</span><strong id="ota-bytes">0</strong></div>
+
+                    <div class="time-setting" style="margin-top: 10px;">
+                        <label>Firmware (.bin)</label>
+                        <input type="file" id="ota-firmware" accept=".bin,application/octet-stream">
+                    </div>
+                    <div class="global-controls" style="margin-top: 10px;">
+                        <button id="ota-upload" class="control-btn">Wgraj OTA</button>
+                        <button id="ota-refresh" class="control-btn">Odśwież status OTA</button>
+                    </div>
+                    <div class="save-indicator" id="ota-status" style="display:none;"></div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <div id="toast-root" class="toast-container"></div>
+
+    <!-- Skrypty: jeden raz, na końcu body -->
+    <script src="apiClient.js"></script>
+    <script src="state.js"></script>
+    <script src="components.js"></script>
+    <script src="chart.js"></script>
+    <script src="script.js"></script>
+    <script src="app.js"></script>
+    <script src="wifi.js"></script>
+    <script src="ota.js"></script>
+</body>
+
+</html>
