@@ -139,6 +139,12 @@ class TimelineChart {
             legend.appendChild(item);
         });
 
+        // Legenda zawija sie inaczej w zaleznosci od szerokosci ekranu (11 kanalow
+        // moze zajac 1 wiersz na PC, kilka na telefonie) - zmierz jej realna wysokosc
+        // zamiast polegac na statycznej wartosci --chart-legend-reserve z CSS,
+        // inaczej SVG i osie ida "na oko" i wystaja poza karte na waskich ekranach.
+        this.syncLegendReserve();
+
         // Dostosuj obszar clip do aktualnych wymiarów wykresu
         const clip = this.svg.querySelector('#chart-area rect');
         if (clip) {
@@ -165,6 +171,26 @@ class TimelineChart {
         }
     }
 
+    // Zmierz realna wysokosc legendy (zmienna - zalezy od tego, na ile wierszy
+    // sie zawinie przy danej szerokosci ekranu) i zsynchronizuj z nia pozycje
+    // osi jasnosci oraz wysokosc SVG (obie zaleza od --chart-legend-reserve).
+    syncLegendReserve() {
+        const legend = this.container.querySelector('.chart-legend');
+        if (!legend) return;
+        const legendHeight = Math.ceil(legend.getBoundingClientRect().height);
+        this.container.style.setProperty('--chart-legend-reserve', legendHeight + 'px');
+        const brightnessAxis = this.container.querySelector('.brightness-axis');
+        if (brightnessAxis) {
+            brightnessAxis.style.top = legendHeight + 'px';
+        }
+        // Po zmianie zmiennej CSS przelicz wymiary SVG - jego wysokosc jest
+        // liczona wzgledem tej zmiennej (calc(100% - var(--chart-legend-reserve))).
+        const rect = this.timelineWrapper.getBoundingClientRect();
+        const svgRect = this.svg.getBoundingClientRect();
+        this.width = Math.max(0, Math.floor(rect.width || this.timelineWrapper.clientWidth || 0) - 60);
+        this.height = Math.max(0, Math.floor(svgRect.height || rect.height || 0));
+    }
+
     setupEventListeners() {
         this.svg.addEventListener('mousedown', this.handleMouseDown.bind(this));
         document.addEventListener('mousemove', this.handleMouseMove.bind(this));
@@ -184,18 +210,10 @@ class TimelineChart {
             this.zoom = 1;
             rerender();
         });
-        // Reakcja na zmianę rozmiaru okna – przelicz wymiary i odśwież clip
+        // Reakcja na zmianę rozmiaru okna (i obrót telefonu) – legenda moze
+        // zawinac sie na inna liczbe wierszy, wiec przelicz jej wysokosc od nowa.
         window.addEventListener('resize', () => {
-            const rect = this.timelineWrapper.getBoundingClientRect();
-            const svgRect = this.svg.getBoundingClientRect();
-            const cw = Math.max(0, rect.width || this.timelineWrapper.clientWidth || 0);
-            const ch = Math.max(0, rect.height || this.timelineWrapper.clientHeight || 0);
-            const styles = getComputedStyle(document.documentElement);
-            const legendReserve = parseFloat(styles.getPropertyValue('--chart-legend-reserve')) || 120;
-            const timeReserve = parseFloat(styles.getPropertyValue('--chart-time-axis-reserve')) || 30;
-            const effectiveH = Math.max(0, (svgRect.height || ch));
-            this.width = Math.max(0, Math.floor(cw) - 60);
-            this.height = Math.max(0, Math.floor(effectiveH));
+            this.syncLegendReserve();
             const clip = this.svg.querySelector('#chart-area rect');
             if (clip) {
                 clip.setAttribute('width', String(Math.max(0, this.width)));

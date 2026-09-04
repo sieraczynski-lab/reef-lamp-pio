@@ -466,7 +466,10 @@ label,
 
 .time-axis {
     position: absolute;
-    /*bottom: 0;  bezpośrednio pod obszarem timeline */
+    /* zakotwiczone do dolu kontenera (ktory rezerwuje na to miejsce
+       przez padding-bottom) - niezalezne od wysokosci legendy powyzej,
+       ktora na telefonie zawija sie na wiele wierszy */
+    bottom: 0;
     left: 0;
     width: 100%;
     height: var(--chart-time-axis-reserve);
@@ -480,9 +483,10 @@ label,
 .brightness-axis {
     position: absolute;
     left: 0;
+    /* top ustawiany dynamicznie w chart.js na podstawie realnej wysokosci
+       legendy (zmienna, bo zawija sie inaczej na roznych szerokosciach ekranu) */
     top: 30px;
-    /* start osi jasności pod legendą */
-    height: 410px;
+    bottom: var(--chart-time-axis-reserve);
     width: 30px;
     display: flex;
     flex-direction: column;
@@ -490,7 +494,6 @@ label,
     padding: 1rem 0;
     color: var(--text);
     font-size: 0.8rem;
-    min-height: 360px;
 }
 
 /* Style dla nawigacji zakładkowej */
@@ -1106,6 +1109,25 @@ label,
     .fan-temp-editor {
         grid-template-columns: 1fr;
     }
+
+    /* Efekty: etykieta nad zawartością zamiast dwoch sztywnych kolumn */
+    .effect-row {
+        grid-template-columns: 1fr;
+        gap: .35rem;
+    }
+
+    .effect-item .channel-select {
+        grid-template-columns: repeat(auto-fill, minmax(100px, 1fr));
+    }
+
+    .moon-sync-btn {
+        margin-left: 0;
+        width: 100%;
+    }
+
+    .moon-sync-btn .control-btn {
+        width: 100%;
+    }
 }
 
 @media (max-width: 768px) {
@@ -1129,6 +1151,12 @@ label,
     /* Fan temp editor: dwie kolumny na mniejszych ekranach */
     .fan-temp-editor {
         grid-template-columns: repeat(2, 1fr);
+    }
+
+    /* Efekty: etykieta nad zawartoscia juz od szerokosci tabletu/telefonu w poziomie */
+    .effect-row {
+        grid-template-columns: 1fr;
+        gap: .35rem;
     }
 }
 
@@ -1217,6 +1245,13 @@ label,
     border-radius: 10px;
     border: 1px solid var(--primary-light);
     color: var(--text);
+}
+
+/* Karty WiFi/MQTT i OTA maja dluzsze pola (adresy IP, przyciski) niz
+   pozostale karty statusu - rozciagamy je na 2 kolumny siatki zamiast 1,
+   tak zeby stanely obok siebie w tym samym wierszu (2+2 zamiast 1+1+1+1). */
+.status-card-wide {
+    grid-column: span 2;
 }
 
 .status-card h2 {
@@ -1451,6 +1486,7 @@ input.invalid {
 
 .effect-actions {
     display: flex;
+    flex-wrap: wrap;
     gap: .5rem;
 }
 
@@ -1493,7 +1529,12 @@ input.invalid {
 .moon-status {
     display: flex;
     align-items: center;
+    flex-wrap: wrap;
     gap: .75rem;
+}
+
+.moon-sync-btn {
+    margin-left: auto;
 }
 
 .moon-icon {

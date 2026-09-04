@@ -25,7 +25,9 @@
         return r.json();
     }
 
-    async function refreshWifi() {
+    // Wywoływane co kilka sekund - dotyka tylko pól tylko-do-odczytu, nigdy formularza,
+    // żeby nie nadpisywać tego, co użytkownik właśnie wpisuje.
+    async function refreshStatus() {
         try {
             const status = await fetchJson('/api/wifi_status');
             byId('wifi-mode').textContent = String(status.mode || '--').toUpperCase();
@@ -37,6 +39,16 @@
             byId('wifi-ip').textContent = '--';
         }
 
+        try {
+            const cfg = await fetchJson('/api/wifi_config');
+            byId('mqtt-connected').textContent = cfg.mqtt_connected ? 'POŁĄCZONY' : 'ROZŁĄCZONY';
+        } catch (e) {
+            byId('mqtt-connected').textContent = '--';
+        }
+    }
+
+    // Wywoływane tylko raz przy wejściu na strone i po udanym zapisie - wypełnia formularz.
+    async function loadConfigForm() {
         try {
             const cfg = await fetchJson('/api/wifi_config');
             byId('wifi-ssid').value = cfg.ssid || '';
@@ -51,11 +63,14 @@
             byId('mqtt-user').value = cfg.mqtt_user || '';
             byId('mqtt-password').value = '';
             byId('mqtt-topic').value = cfg.mqtt_topic || 'reef/lamp';
-            byId('mqtt-connected').textContent = cfg.mqtt_connected ? 'POŁĄCZONY' : 'ROZŁĄCZONY';
         } catch (e) {
             setStatus('Nie udało się odczytać konfiguracji WiFi', true);
-            byId('mqtt-connected').textContent = '--';
         }
+    }
+
+    async function refreshWifi() {
+        await refreshStatus();
+        await loadConfigForm();
     }
 
     async function saveWifi() {
@@ -125,6 +140,6 @@
         resetBtn.addEventListener('click', factoryReset);
 
         refreshWifi();
-        setInterval(refreshWifi, 10000);
+        setInterval(refreshStatus, 10000);
     });
 })();

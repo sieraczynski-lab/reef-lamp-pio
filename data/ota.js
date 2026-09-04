@@ -43,8 +43,8 @@
         }
     }
 
-    async function uploadFirmware() {
-        const input = byId('ota-firmware');
+    async function uploadOta(inputId, type, label) {
+        const input = byId(inputId);
         if (!input || !input.files || !input.files.length) {
             setStatus('Wybierz plik .bin', true);
             return;
@@ -59,9 +59,9 @@
         const fd = new FormData();
         fd.append('firmware', file, file.name);
 
-        setStatus('Wysyłanie firmware OTA...', false);
+        setStatus('Wysyłanie ' + label + ' OTA...', false);
         try {
-            const r = await fetch('/api/ota', { method: 'POST', body: fd });
+            const r = await fetch('/api/ota?type=' + encodeURIComponent(type), { method: 'POST', body: fd });
             let msg = '';
             try {
                 const j = await r.json();
@@ -72,7 +72,7 @@
                 throw new Error(msg || (r.status + ' ' + r.statusText));
             }
 
-            setStatus('Firmware wysłany, urządzenie restartuje się...', false);
+            setStatus(label + ' wysłany, urządzenie restartuje się...', false);
             setTimeout(refreshStatus, 2000);
         } catch (e) {
             setStatus('OTA nieudane: ' + e.message, true);
@@ -82,10 +82,12 @@
 
     document.addEventListener('DOMContentLoaded', () => {
         const uploadBtn = byId('ota-upload');
+        const uploadFsBtn = byId('ota-upload-fs');
         const refreshBtn = byId('ota-refresh');
         if (!uploadBtn || !refreshBtn) return;
 
-        uploadBtn.addEventListener('click', uploadFirmware);
+        uploadBtn.addEventListener('click', () => uploadOta('ota-firmware', 'firmware', 'firmware'));
+        if (uploadFsBtn) uploadFsBtn.addEventListener('click', () => uploadOta('ota-littlefs', 'fs', 'system plików'));
         refreshBtn.addEventListener('click', refreshStatus);
 
         refreshStatus();

@@ -135,5 +135,6 @@ namespace ConfigManager
     bool save();
     void setWifiConfig(const WiFiConfig &cfg);
     WiFiConfig get_wifi_config();
+    void saveNetworkConfig();
     bool factory_reset();
 }

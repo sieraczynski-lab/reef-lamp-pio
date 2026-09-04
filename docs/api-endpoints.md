@@ -50,7 +50,9 @@
 ## OTA update
 - `GET /api/ota/status`
 - `GET /api/ota` -> `405 Method Not Allowed`
-- `POST /api/ota` -> upload firmware (`multipart/form-data`, plik `.bin`), po sukcesie restart
+- `POST /api/ota?type=firmware|fs` -> upload (`multipart/form-data`, plik `.bin`), po sukcesie restart.
+  `type=firmware` (domyślnie) pisze do partycji aplikacji; `type=fs`/`filesystem`/`littlefs`/`spiffs` pisze
+  do partycji LittleFS (odmontowuje ją przed zapisem, montuje z powrotem jeśli zapis się nie powiedzie).
 
 ## Debug
 - `GET /api/debug/http_events`

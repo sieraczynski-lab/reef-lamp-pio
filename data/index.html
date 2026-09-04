@@ -401,7 +401,7 @@
                                         <div class="moon-activity">Stan: <span
                                                 class="moon-badge-active effect-badge">--</span></div>
                                     </div>
-                                    <div style="margin-left:auto;">
+                                    <div class="moon-sync-btn">
                                         <button class="control-btn" data-action="sync-moon">Synchronizuj fazy</button>
                                     </div>
                                 </div>
@@ -579,7 +579,7 @@
                     <h2>Harmonogram (skrót)</h2>
                     <div id="st-schedule"></div>
                 </div>
-                <div class="status-card">
+                <div class="status-card status-card-wide">
                     <h2>Sieć WiFi</h2>
                     <div class="status-row"><span>Tryb:</span><strong id="wifi-mode">--</strong></div>
                     <div class="status-row"><span>Połączenie:</span><strong id="wifi-connected">--</strong></div>
@@ -644,7 +644,7 @@
                     </div>
                     <div class="save-indicator" id="wifi-status" style="display:none;"></div>
                 </div>
-                <div class="status-card">
+                <div class="status-card status-card-wide">
                     <h2>Aktualizacja OTA</h2>
                     <div class="status-row"><span>Wersja:</span><strong id="ota-version">--</strong></div>
                     <div class="status-row"><span>Build:</span><strong id="ota-build">--</strong></div>
@@ -657,8 +657,15 @@
                         <input type="file" id="ota-firmware" accept=".bin,application/octet-stream">
                     </div>
                     <div class="global-controls" style="margin-top: 10px;">
-                        <button id="ota-upload" class="control-btn">Wgraj OTA</button>
+                        <button id="ota-upload" class="control-btn">Wgraj firmware</button>
                         <button id="ota-refresh" class="control-btn">Odśwież status OTA</button>
+                    </div>
+                    <div class="time-setting" style="margin-top: 10px;">
+                        <label>System plików / LittleFS (.bin)</label>
+                        <input type="file" id="ota-littlefs" accept=".bin,application/octet-stream">
+                    </div>
+                    <div class="global-controls" style="margin-top: 10px;">
+                        <button id="ota-upload-fs" class="control-btn">Wgraj system plików</button>
                     </div>
                     <div class="save-indicator" id="ota-status" style="display:none;"></div>
                 </div>

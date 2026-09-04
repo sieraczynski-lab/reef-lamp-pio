@@ -98,10 +98,18 @@ int clampInt(int x, int lo, int hi)
     return x;
 }
 
+bool shouldScheduleToday(int desiredDaysPerMonth)
+{
+    if (desiredDaysPerMonth <= 0)
+        return false;
+    int capped = min(desiredDaysPerMonth, 30);
+    return (int)(esp_random() % 30) < capped;
+}
+
 bool inWindow(int currentMin, int startMin, int endMin)
 {
     if (startMin == endMin)
-        return true;
+        return false;
     if (startMin < endMin)
         return currentMin >= startMin && currentMin < endMin;
     return currentMin >= startMin || currentMin < endMin;
@@ -284,7 +292,7 @@ void applyScheduleNow()
             }
         }
 
-        if (g_state.moon.enabled && inWindow(nowMin, g_state.moon.nightStart, g_state.moon.nightEnd))
+        if (!manualActive && g_state.moon.enabled && inWindow(nowMin, g_state.moon.nightStart, g_state.moon.nightEnd))
         {
             if ((g_state.moon.mask & (1 << i)) != 0)
             {
@@ -294,12 +302,12 @@ void applyScheduleNow()
             }
         }
 
-        if (g_state.storm.active && (g_state.storm.mask & (1 << i)))
+        // Burza: krótki wzrost jasności (błysk), a nie przyciemnienie - odwrotnie niż chmury.
+        if (!manualActive && g_state.storm.active && (g_state.storm.mask & (1 << i)))
         {
-            float f = clamp01(1.0f - g_state.storm.intensity / 100.0f);
-            target *= f;
+            target = clamp01(target + g_state.storm.intensity / 100.0f);
         }
-        if (g_state.clouds.active && (g_state.clouds.mask & (1 << i)))
+        if (!manualActive && g_state.clouds.active && (g_state.clouds.mask & (1 << i)))
         {
             float f = clamp01(1.0f - g_state.clouds.intensity / 100.0f);
             target *= f;
@@ -366,6 +374,17 @@ namespace
         if (millis() - g_lastCoverCycleMs < 60000UL)
             return;
         g_lastCoverCycleMs = millis();
+
+        // Pierwsze uruchomienie po restarcie z aktywnym cyklem: remaining nie jest
+        // zapisywane w configu, więc startuje jako -1 (sentinel) i musi zainicjować
+        // pełną fazę ON zamiast od razu przechodzić do OFF.
+        if (g_state.coverFanCycleRemaining < 0)
+        {
+            g_state.coverFanCyclePhase = 1;
+            g_state.coverFanCycleRemaining = g_state.coverFanOnMin;
+            setCoverFanOutput(g_state.coverFanLevel);
+            return;
+        }
 
         if (g_state.coverFanCycleRemaining <= 0)
         {
@@ -552,7 +571,7 @@ void loop()
         if (g_state.storm.enabled && day != g_state.storm.lastDayMarker)
         {
             g_state.storm.lastDayMarker = day;
-            g_state.storm.nextStartMin = ((esp_random() % max(1, g_state.storm.days)) == 0)
+            g_state.storm.nextStartMin = shouldScheduleToday(g_state.storm.days)
                                              ? (int)(esp_random() % MINUTES_PER_DAY)
                                              : -1;
         }
@@ -568,7 +587,7 @@ void loop()
         if (g_state.clouds.enabled && day != g_state.clouds.lastDayMarker)
         {
             g_state.clouds.lastDayMarker = day;
-            g_state.clouds.nextStartMin = ((esp_random() % max(1, g_state.clouds.days)) == 0)
+            g_state.clouds.nextStartMin = shouldScheduleToday(g_state.clouds.days)
                                               ? (int)(esp_random() % MINUTES_PER_DAY)
                                               : -1;
         }

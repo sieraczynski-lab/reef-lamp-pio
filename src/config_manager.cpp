@@ -1,16 +1,17 @@
 #include "config_manager.h"
 
-#include <LittleFS.h>
-#include <ArduinoJson.h>
+#include <Preferences.h>
 
 #include "app_context.h"
 
-// namespace
-//{
+// Caly trwaly stan (harmonogram, grupy, efekty, kalibracja, WiFi/MQTT) zyje
+// w NVS - osobnej partycji od LittleFS. LittleFS trzyma tylko pliki panelu
+// WWW (data/), wiec kazdy uploadfs nadpisuje ja od zera - gdyby cokolwiek
+// trwalego bylo tam trzymane (jak wczesniej config.json), znikaloby przy
+// kazdej, nawet kosmetycznej, aktualizacji frontendu.
+constexpr const char *kNvsNamespace = "cfg";
 
-constexpr const char *kConfigPath = "/config.json";
-
-//} // namespace
+static Preferences prefs;
 
 namespace ConfigManager
 {
@@ -75,122 +76,98 @@ namespace ConfigManager
         mqtt.password = "";
         mqtt.topic = "reef/lamp";
 
-        if (!LittleFS.exists(kConfigPath))
-            return true;
+        prefs.begin(kNvsNamespace, true);
 
-        File f = LittleFS.open(kConfigPath, "r");
-        if (!f)
-            return false;
+        state.globalBrightness = clamp01(prefs.getFloat("gb", 1.0f));
+        state.fanTempThreshold = prefs.getFloat("fan_thr", 35.0f);
+        state.emergencyTempThreshold = prefs.getFloat("emg_thr", 75.0f);
+        state.energyDailyWh = prefs.getFloat("e_daily", 0.0f);
+        state.energyTotalWh = prefs.getFloat("e_total", 0.0f);
+        state.idlePowerW = prefs.getFloat("idle_w", 11.0f);
 
-        JsonDocument doc;
-        DeserializationError err = deserializeJson(doc, f);
-        f.close();
-        if (err)
-            return false;
-
-        state.globalBrightness = clamp01((float)(doc["global_brightness"] | 1.0f));
-        state.fanTempThreshold = doc["fan_temp_threshold"] | 35.0f;
-        state.emergencyTempThreshold = doc["emergency_temp_threshold"] | 75.0f;
-        state.energyDailyWh = doc["energy_daily_wh"] | 0.0f;
-        state.energyTotalWh = doc["energy_total_wh"] | 0.0f;
-        state.idlePowerW = doc["idle_power_w"] | 11.0f;
-
-        JsonArray chArr = doc["channels"].as<JsonArray>();
-        for (int i = 0; i < CHANNEL_COUNT && i < (int)chArr.size(); i++)
+        char key[16];
+        for (int i = 0; i < CHANNEL_COUNT; i++)
         {
-            JsonObject c = chArr[i];
-            state.channels[i].brightness = clamp01((float)(c["b"] | 0.0f));
-            state.channels[i].autoOn = clampInt((int)(c["on"] | 360), 0, MINUTES_PER_DAY - 1);
-            state.channels[i].autoOff = clampInt((int)(c["off"] | 1080), 0, MINUTES_PER_DAY - 1);
-            state.channels[i].transitionMin = clampInt((int)(c["tr"] | 30), 0, 180);
-            state.p10[i] = (float)(c["p10"] | state.p10[i]);
-            state.p50[i] = (float)(c["p50"] | state.p50[i]);
-            state.p100[i] = (float)(c["p100"] | state.p100[i]);
+            snprintf(key, sizeof(key), "ch%d_b", i);
+            state.channels[i].brightness = clamp01(prefs.getFloat(key, 0.0f));
+            snprintf(key, sizeof(key), "ch%d_on", i);
+            state.channels[i].autoOn = clampInt(prefs.getInt(key, 360), 0, MINUTES_PER_DAY - 1);
+            snprintf(key, sizeof(key), "ch%d_off", i);
+            state.channels[i].autoOff = clampInt(prefs.getInt(key, 1080), 0, MINUTES_PER_DAY - 1);
+            snprintf(key, sizeof(key), "ch%d_tr", i);
+            state.channels[i].transitionMin = clampInt(prefs.getInt(key, 30), 0, 180);
+            snprintf(key, sizeof(key), "ch%d_p10", i);
+            state.p10[i] = prefs.getFloat(key, state.p10[i]);
+            snprintf(key, sizeof(key), "ch%d_p50", i);
+            state.p50[i] = prefs.getFloat(key, state.p50[i]);
+            snprintf(key, sizeof(key), "ch%d_p100", i);
+            state.p100[i] = prefs.getFloat(key, state.p100[i]);
         }
 
-        JsonArray groups = doc["groups"].as<JsonArray>();
-        for (int i = 0; i < GROUP_COUNT && i < (int)groups.size(); i++)
+        for (int i = 0; i < GROUP_COUNT; i++)
         {
-            JsonObject gr = groups[i];
-            state.groups[i].name = (const char *)(gr["name"] | state.groups[i].name.c_str());
-            state.groups[i].mask = gr["mask"] | 0;
-            state.groups[i].brightness = gr["brightness"] | 0;
-            state.groups[i].onMin = gr["on"] | 360;
-            state.groups[i].offMin = gr["off"] | 1080;
-            state.groups[i].transitionMin = gr["tr"] | 30;
+            snprintf(key, sizeof(key), "gr%d_nm", i);
+            state.groups[i].name = prefs.getString(key, state.groups[i].name);
+            snprintf(key, sizeof(key), "gr%d_mask", i);
+            state.groups[i].mask = prefs.getInt(key, 0);
+            snprintf(key, sizeof(key), "gr%d_br", i);
+            state.groups[i].brightness = prefs.getInt(key, 0);
+            snprintf(key, sizeof(key), "gr%d_on", i);
+            state.groups[i].onMin = prefs.getInt(key, 360);
+            snprintf(key, sizeof(key), "gr%d_off", i);
+            state.groups[i].offMin = prefs.getInt(key, 1080);
+            snprintf(key, sizeof(key), "gr%d_tr", i);
+            state.groups[i].transitionMin = prefs.getInt(key, 30);
         }
 
-        JsonObject moon = doc["moon"].as<JsonObject>();
-        if (!moon.isNull())
-        {
-            state.moon.enabled = moon["enabled"] | state.moon.enabled;
-            state.moon.intensity = moon["intensity"] | state.moon.intensity;
-            state.moon.mask = moon["mask"] | state.moon.mask;
-            state.moon.nightStart = moon["night_start"] | state.moon.nightStart;
-            state.moon.nightEnd = moon["night_end"] | state.moon.nightEnd;
-            state.moon.transitionSec = moon["transition"] | state.moon.transitionSec;
-            state.moon.phase = moon["phase"] | state.moon.phase;
-            state.moon.lastSyncYm = moon["last_sync"] | state.moon.lastSyncYm;
-            state.moon.riseMin = moon["rise_min"] | state.moon.riseMin;
-            state.moon.setMin = moon["set_min"] | state.moon.setMin;
-        }
+        state.moon.enabled = prefs.getInt("mn_en", state.moon.enabled);
+        state.moon.intensity = prefs.getInt("mn_int", state.moon.intensity);
+        state.moon.mask = prefs.getInt("mn_mask", state.moon.mask);
+        state.moon.nightStart = prefs.getInt("mn_ns", state.moon.nightStart);
+        state.moon.nightEnd = prefs.getInt("mn_ne", state.moon.nightEnd);
+        state.moon.transitionSec = prefs.getInt("mn_tr", state.moon.transitionSec);
+        state.moon.phase = prefs.getFloat("mn_ph", state.moon.phase);
+        state.moon.lastSyncYm = prefs.getInt("mn_sync", state.moon.lastSyncYm);
+        state.moon.riseMin = prefs.getInt("mn_rise", state.moon.riseMin);
+        state.moon.setMin = prefs.getInt("mn_set", state.moon.setMin);
 
-        JsonObject storm = doc["storm"].as<JsonObject>();
-        if (!storm.isNull())
-        {
-            state.storm.enabled = storm["enabled"] | state.storm.enabled;
-            state.storm.intensity = storm["intensity"] | state.storm.intensity;
-            state.storm.days = storm["days"] | state.storm.days;
-            state.storm.durationMin = storm["duration"] | state.storm.durationMin;
-            state.storm.randomMode = storm["random"] | state.storm.randomMode;
-            state.storm.mask = storm["mask"] | state.storm.mask;
-            state.storm.transitionSec = storm["transition"] | state.storm.transitionSec;
-        }
+        state.storm.enabled = prefs.getInt("st_en", state.storm.enabled);
+        state.storm.intensity = prefs.getInt("st_int", state.storm.intensity);
+        state.storm.days = prefs.getInt("st_days", state.storm.days);
+        state.storm.durationMin = prefs.getInt("st_dur", state.storm.durationMin);
+        state.storm.randomMode = prefs.getInt("st_rnd", state.storm.randomMode);
+        state.storm.mask = prefs.getInt("st_mask", state.storm.mask);
+        state.storm.transitionSec = prefs.getInt("st_tr", state.storm.transitionSec);
 
-        JsonObject clouds = doc["clouds"].as<JsonObject>();
-        if (!clouds.isNull())
-        {
-            state.clouds.enabled = clouds["enabled"] | state.clouds.enabled;
-            state.clouds.intensity = clouds["intensity"] | state.clouds.intensity;
-            state.clouds.days = clouds["days"] | state.clouds.days;
-            state.clouds.durationMin = clouds["duration"] | state.clouds.durationMin;
-            state.clouds.randomMode = clouds["random"] | state.clouds.randomMode;
-            state.clouds.mask = clouds["mask"] | state.clouds.mask;
-            state.clouds.transitionSec = clouds["transition"] | state.clouds.transitionSec;
-        }
+        state.clouds.enabled = prefs.getInt("cl_en", state.clouds.enabled);
+        state.clouds.intensity = prefs.getInt("cl_int", state.clouds.intensity);
+        state.clouds.days = prefs.getInt("cl_days", state.clouds.days);
+        state.clouds.durationMin = prefs.getInt("cl_dur", state.clouds.durationMin);
+        state.clouds.randomMode = prefs.getInt("cl_rnd", state.clouds.randomMode);
+        state.clouds.mask = prefs.getInt("cl_mask", state.clouds.mask);
+        state.clouds.transitionSec = prefs.getInt("cl_tr", state.clouds.transitionSec);
 
-        JsonObject cover = doc["cover_fan"].as<JsonObject>();
-        if (!cover.isNull())
-        {
-            state.coverFanLevel = clamp01((float)(cover["level"] | state.coverFanLevel));
-            state.coverFanCycleEnabled = cover["cycle_enabled"] | state.coverFanCycleEnabled;
-            state.coverFanOnMin = clampInt((int)(cover["on_min"] | state.coverFanOnMin), 1, 60);
-            state.coverFanOffMin = clampInt((int)(cover["off_min"] | state.coverFanOffMin), 1, 60);
-        }
+        state.coverFanLevel = clamp01(prefs.getFloat("cf_lvl", state.coverFanLevel));
+        state.coverFanCycleEnabled = prefs.getInt("cf_cyc", state.coverFanCycleEnabled);
+        state.coverFanOnMin = clampInt(prefs.getInt("cf_on", state.coverFanOnMin), 1, 60);
+        state.coverFanOffMin = clampInt(prefs.getInt("cf_off", state.coverFanOffMin), 1, 60);
 
-        JsonObject wifiObj = doc["wifi"].as<JsonObject>();
-        if (!wifiObj.isNull())
-        {
-            wifi.configured = wifiObj["configured"] | false;
-            wifi.ssid = (const char *)(wifiObj["ssid"] | "");
-            wifi.password = (const char *)(wifiObj["password"] | "");
-            wifi.dhcp = wifiObj["dhcp"] | true;
-            wifi.staticIp = (const char *)(wifiObj["static_ip"] | "");
-            wifi.gateway = (const char *)(wifiObj["gateway"] | "");
-            wifi.subnet = (const char *)(wifiObj["subnet"] | "255.255.255.0");
-        }
+        wifi.configured = prefs.getBool("w_cfg", wifi.configured);
+        wifi.ssid = prefs.getString("w_ssid", wifi.ssid);
+        wifi.password = prefs.getString("w_pass", wifi.password);
+        wifi.dhcp = prefs.getBool("w_dhcp", wifi.dhcp);
+        wifi.staticIp = prefs.getString("w_ip", wifi.staticIp);
+        wifi.gateway = prefs.getString("w_gw", wifi.gateway);
+        wifi.subnet = prefs.getString("w_sn", wifi.subnet);
 
-        JsonObject mqttObj = doc["mqtt"].as<JsonObject>();
-        if (!mqttObj.isNull())
-        {
-            mqtt.enabled = mqttObj["enabled"] | false;
-            mqtt.host = (const char *)(mqttObj["host"] | "");
-            mqtt.port = clampInt((int)(mqttObj["port"] | 1883), 1, 65535);
-            mqtt.user = (const char *)(mqttObj["user"] | "");
-            mqtt.password = (const char *)(mqttObj["password"] | "");
-            mqtt.topic = (const char *)(mqttObj["topic"] | "reef/lamp");
-        }
+        mqtt.enabled = prefs.getBool("m_en", mqtt.enabled);
+        mqtt.host = prefs.getString("m_host", mqtt.host);
+        mqtt.port = prefs.getInt("m_port", mqtt.port);
+        mqtt.user = prefs.getString("m_user", mqtt.user);
+        mqtt.password = prefs.getString("m_pass", mqtt.password);
+        mqtt.topic = prefs.getString("m_topic", mqtt.topic);
 
+        prefs.end();
         return true;
     }
 
@@ -199,103 +176,111 @@ namespace ConfigManager
         const DeviceState &state = g_state;
         const WiFiConfig &wifi = g_wifi;
         const MqttConfig &mqtt = g_mqtt;
-        JsonDocument doc;
-        doc["global_brightness"] = state.globalBrightness;
-        doc["fan_temp_threshold"] = state.fanTempThreshold;
-        doc["emergency_temp_threshold"] = state.emergencyTempThreshold;
-        doc["energy_daily_wh"] = state.energyDailyWh;
-        doc["energy_total_wh"] = state.energyTotalWh;
-        doc["idle_power_w"] = state.idlePowerW;
 
-        JsonArray chArr = doc["channels"].to<JsonArray>();
+        prefs.begin(kNvsNamespace, false);
+
+        prefs.putFloat("gb", state.globalBrightness);
+        prefs.putFloat("fan_thr", state.fanTempThreshold);
+        prefs.putFloat("emg_thr", state.emergencyTempThreshold);
+        prefs.putFloat("e_daily", state.energyDailyWh);
+        prefs.putFloat("e_total", state.energyTotalWh);
+        prefs.putFloat("idle_w", state.idlePowerW);
+
+        char key[16];
         for (int i = 0; i < CHANNEL_COUNT; i++)
         {
-            JsonObject c = chArr.add<JsonObject>();
-            c["b"] = state.channels[i].brightness;
-            c["on"] = state.channels[i].autoOn;
-            c["off"] = state.channels[i].autoOff;
-            c["tr"] = state.channels[i].transitionMin;
-            c["p10"] = state.p10[i];
-            c["p50"] = state.p50[i];
-            c["p100"] = state.p100[i];
+            snprintf(key, sizeof(key), "ch%d_b", i);
+            prefs.putFloat(key, state.channels[i].brightness);
+            snprintf(key, sizeof(key), "ch%d_on", i);
+            prefs.putInt(key, state.channels[i].autoOn);
+            snprintf(key, sizeof(key), "ch%d_off", i);
+            prefs.putInt(key, state.channels[i].autoOff);
+            snprintf(key, sizeof(key), "ch%d_tr", i);
+            prefs.putInt(key, state.channels[i].transitionMin);
+            snprintf(key, sizeof(key), "ch%d_p10", i);
+            prefs.putFloat(key, state.p10[i]);
+            snprintf(key, sizeof(key), "ch%d_p50", i);
+            prefs.putFloat(key, state.p50[i]);
+            snprintf(key, sizeof(key), "ch%d_p100", i);
+            prefs.putFloat(key, state.p100[i]);
         }
 
-        JsonArray groups = doc["groups"].to<JsonArray>();
         for (int i = 0; i < GROUP_COUNT; i++)
         {
-            JsonObject gr = groups.add<JsonObject>();
-            gr["name"] = state.groups[i].name;
-            gr["mask"] = state.groups[i].mask;
-            gr["brightness"] = state.groups[i].brightness;
-            gr["on"] = state.groups[i].onMin;
-            gr["off"] = state.groups[i].offMin;
-            gr["tr"] = state.groups[i].transitionMin;
+            snprintf(key, sizeof(key), "gr%d_nm", i);
+            prefs.putString(key, state.groups[i].name);
+            snprintf(key, sizeof(key), "gr%d_mask", i);
+            prefs.putInt(key, state.groups[i].mask);
+            snprintf(key, sizeof(key), "gr%d_br", i);
+            prefs.putInt(key, state.groups[i].brightness);
+            snprintf(key, sizeof(key), "gr%d_on", i);
+            prefs.putInt(key, state.groups[i].onMin);
+            snprintf(key, sizeof(key), "gr%d_off", i);
+            prefs.putInt(key, state.groups[i].offMin);
+            snprintf(key, sizeof(key), "gr%d_tr", i);
+            prefs.putInt(key, state.groups[i].transitionMin);
         }
 
-        JsonObject moon = doc["moon"].to<JsonObject>();
-        moon["enabled"] = state.moon.enabled;
-        moon["intensity"] = state.moon.intensity;
-        moon["mask"] = state.moon.mask;
-        moon["night_start"] = state.moon.nightStart;
-        moon["night_end"] = state.moon.nightEnd;
-        moon["transition"] = state.moon.transitionSec;
-        moon["phase"] = state.moon.phase;
-        moon["last_sync"] = state.moon.lastSyncYm;
-        moon["rise_min"] = state.moon.riseMin;
-        moon["set_min"] = state.moon.setMin;
+        prefs.putInt("mn_en", state.moon.enabled);
+        prefs.putInt("mn_int", state.moon.intensity);
+        prefs.putInt("mn_mask", state.moon.mask);
+        prefs.putInt("mn_ns", state.moon.nightStart);
+        prefs.putInt("mn_ne", state.moon.nightEnd);
+        prefs.putInt("mn_tr", state.moon.transitionSec);
+        prefs.putFloat("mn_ph", state.moon.phase);
+        prefs.putInt("mn_sync", state.moon.lastSyncYm);
+        prefs.putInt("mn_rise", state.moon.riseMin);
+        prefs.putInt("mn_set", state.moon.setMin);
 
-        JsonObject storm = doc["storm"].to<JsonObject>();
-        storm["enabled"] = state.storm.enabled;
-        storm["intensity"] = state.storm.intensity;
-        storm["days"] = state.storm.days;
-        storm["duration"] = state.storm.durationMin;
-        storm["random"] = state.storm.randomMode;
-        storm["mask"] = state.storm.mask;
-        storm["transition"] = state.storm.transitionSec;
+        prefs.putInt("st_en", state.storm.enabled);
+        prefs.putInt("st_int", state.storm.intensity);
+        prefs.putInt("st_days", state.storm.days);
+        prefs.putInt("st_dur", state.storm.durationMin);
+        prefs.putInt("st_rnd", state.storm.randomMode);
+        prefs.putInt("st_mask", state.storm.mask);
+        prefs.putInt("st_tr", state.storm.transitionSec);
 
-        JsonObject clouds = doc["clouds"].to<JsonObject>();
-        clouds["enabled"] = state.clouds.enabled;
-        clouds["intensity"] = state.clouds.intensity;
-        clouds["days"] = state.clouds.days;
-        clouds["duration"] = state.clouds.durationMin;
-        clouds["random"] = state.clouds.randomMode;
-        clouds["mask"] = state.clouds.mask;
-        clouds["transition"] = state.clouds.transitionSec;
+        prefs.putInt("cl_en", state.clouds.enabled);
+        prefs.putInt("cl_int", state.clouds.intensity);
+        prefs.putInt("cl_days", state.clouds.days);
+        prefs.putInt("cl_dur", state.clouds.durationMin);
+        prefs.putInt("cl_rnd", state.clouds.randomMode);
+        prefs.putInt("cl_mask", state.clouds.mask);
+        prefs.putInt("cl_tr", state.clouds.transitionSec);
 
-        JsonObject cover = doc["cover_fan"].to<JsonObject>();
-        cover["level"] = state.coverFanLevel;
-        cover["cycle_enabled"] = state.coverFanCycleEnabled;
-        cover["on_min"] = state.coverFanOnMin;
-        cover["off_min"] = state.coverFanOffMin;
+        prefs.putFloat("cf_lvl", state.coverFanLevel);
+        prefs.putInt("cf_cyc", state.coverFanCycleEnabled);
+        prefs.putInt("cf_on", state.coverFanOnMin);
+        prefs.putInt("cf_off", state.coverFanOffMin);
 
-        JsonObject wifiObj = doc["wifi"].to<JsonObject>();
-        wifiObj["configured"] = wifi.configured;
-        wifiObj["ssid"] = wifi.ssid;
-        wifiObj["password"] = wifi.password;
-        wifiObj["dhcp"] = wifi.dhcp;
-        wifiObj["static_ip"] = wifi.staticIp;
-        wifiObj["gateway"] = wifi.gateway;
-        wifiObj["subnet"] = wifi.subnet;
+        prefs.putBool("w_cfg", wifi.configured);
+        prefs.putString("w_ssid", wifi.ssid);
+        prefs.putString("w_pass", wifi.password);
+        prefs.putBool("w_dhcp", wifi.dhcp);
+        prefs.putString("w_ip", wifi.staticIp);
+        prefs.putString("w_gw", wifi.gateway);
+        prefs.putString("w_sn", wifi.subnet);
 
-        JsonObject mqttObj = doc["mqtt"].to<JsonObject>();
-        mqttObj["enabled"] = mqtt.enabled;
-        mqttObj["host"] = mqtt.host;
-        mqttObj["port"] = mqtt.port;
-        mqttObj["user"] = mqtt.user;
-        mqttObj["password"] = mqtt.password;
-        mqttObj["topic"] = mqtt.topic;
+        prefs.putBool("m_en", mqtt.enabled);
+        prefs.putString("m_host", mqtt.host);
+        prefs.putInt("m_port", mqtt.port);
+        prefs.putString("m_user", mqtt.user);
+        prefs.putString("m_pass", mqtt.password);
+        prefs.putString("m_topic", mqtt.topic);
 
-        File f = LittleFS.open(kConfigPath, "w");
-        if (!f)
-            return false;
-        serializeJson(doc, f);
-        f.close();
+        prefs.end();
         return true;
+    }
+
+    void saveNetworkConfig()
+    {
+        save();
     }
 
     void setWifiConfig(const WiFiConfig &cfg)
     {
         g_wifi = cfg;
+        saveNetworkConfig();
     }
 
     WiFiConfig get_wifi_config()
@@ -305,10 +290,9 @@ namespace ConfigManager
 
     bool factory_reset()
     {
-        if (LittleFS.exists(kConfigPath))
-        {
-            LittleFS.remove(kConfigPath);
-        }
+        prefs.begin(kNvsNamespace, false);
+        prefs.clear();
+        prefs.end();
         return true;
     }
 

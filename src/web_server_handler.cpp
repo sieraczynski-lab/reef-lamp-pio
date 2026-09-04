@@ -23,6 +23,13 @@ namespace
     size_t otaWrittenBytes = 0;
     String otaLastFile;
     String otaLastError;
+    int otaLastCommand = U_FLASH;
+
+    bool isFilesystemOtaType(const String &type)
+    {
+        return type.equalsIgnoreCase("fs") || type.equalsIgnoreCase("filesystem") ||
+               type.equalsIgnoreCase("littlefs") || type.equalsIgnoreCase("spiffs");
+    }
 
     String getParam(AsyncWebServerRequest *request, const char *name, const String &fallback = "")
     {
@@ -213,6 +220,12 @@ namespace
         server.on("/api/schedule_apply", HTTP_GET, [](AsyncWebServerRequest *request)
                   {
     pushHttpEvent("GET /api/schedule_apply");
+    // Harmonogram ma przejac sterowanie natychmiast: wyzeruj reczny override
+    // kazdego kanalu (inaczej trzeba by czekac do 10 minut) i odmutuj global brightness.
+    for (int i = 0; i < CHANNEL_COUNT; i++) {
+      g_state.channels[i].manualOverrideMs = 0;
+    }
+    g_state.globalBrightness = 1.0f;
     applyScheduleNow();
     request->send(200, "application/json", "{\"ok\":true}"); });
     }
@@ -357,6 +370,15 @@ namespace
     bool on = st.equalsIgnoreCase("on");
     g_state.fanCurrentLevel = on ? 100 : 0;
     setTempFanOutput(on);
+    JsonDocument doc;
+    doc["temperature"] = g_state.temperatureC;
+    doc["is_on"] = g_state.fanCurrentLevel > 0;
+    doc["state"] = g_state.fanCurrentLevel > 0 ? 1 : 0;
+    sendJson(request, doc); });
+
+        // Odczyt stanu wentylatora bez efektow ubocznych (frontend woła to przy kazdym odswiezeniu UI).
+        server.on("/api/fan_state", HTTP_GET, [](AsyncWebServerRequest *request)
+                  {
     pushHttpEvent("GET /api/fan_state");
     JsonDocument doc;
     doc["temperature"] = g_state.temperatureC;
@@ -581,7 +603,7 @@ namespace
                 pushHttpEvent("POST /api/wifi_config");
                 g_wifi.configured = g_wifi.ssid.length() > 0;
                 ConfigManager::setWifiConfig(g_wifi);
-                ConfigManager::save();
+                ConfigManager::saveNetworkConfig();
                 request->send(200, "application/json", "{\"ok\":true}");
             },
             nullptr,
@@ -676,7 +698,7 @@ namespace
             "/api/mqtt_config", HTTP_POST,
             [](AsyncWebServerRequest *request)
             {
-                ConfigManager::save();
+                ConfigManager::saveNetworkConfig();
                 g_mqttReconnectRequested = true;
                 request->send(200, "application/json", "{\"ok\":true}");
             },
@@ -729,6 +751,7 @@ namespace
     doc["written_bytes"] = (uint32_t)otaWrittenBytes;
     doc["last_file"] = otaLastFile;
     doc["last_error"] = otaLastError;
+    doc["last_type"] = (otaLastCommand == U_SPIFFS) ? "filesystem" : "firmware";
     doc["version"] = firmwareVersion();
     doc["build_time"] = firmwareBuildTime();
     sendJson(request, doc); });
@@ -736,6 +759,8 @@ namespace
         server.on("/api/ota", HTTP_GET, [](AsyncWebServerRequest *request)
                   { request->send(405, "application/json", "{\"ok\":false,\"error\":\"use POST multipart/form-data\"}"); });
 
+        // POST /api/ota?type=firmware|fs - domyslnie firmware (U_FLASH).
+        // type=fs|filesystem|littlefs|spiffs -> obraz LittleFS (U_SPIFFS), wymaga odmontowania LittleFS przed zapisem.
         server.on(
             "/api/ota", HTTP_POST,
             [](AsyncWebServerRequest *request)
@@ -757,20 +782,36 @@ namespace
                 {
                     otaLastError = String("Update error #") + String(Update.getError());
                 }
+                // Jesli aktualizowalismy filesystem i sie nie udalo, odmontowany LittleFS
+                // zostalby tak do restartu - zamontuj z powrotem, zeby urzadzenie dzialalo dalej.
+                if (otaLastCommand == U_SPIFFS)
+                {
+                    LittleFS.begin(true);
+                }
                 request->send(500, "application/json", "{\"ok\":false,\"error\":\"ota failed\"}");
             },
             [](AsyncWebServerRequest *request, String filename, size_t index, uint8_t *data, size_t len, bool final)
             {
                 if (index == 0)
                 {
-                    pushHttpEvent(String("POST /api/ota file=") + filename);
+                    String type = getParam(request, "type", "firmware");
+                    bool isFs = isFilesystemOtaType(type);
+                    otaLastCommand = isFs ? U_SPIFFS : U_FLASH;
+
+                    pushHttpEvent(String("POST /api/ota file=") + filename + " type=" + (isFs ? "filesystem" : "firmware"));
                     otaInProgress = true;
                     otaLastOk = false;
                     otaWrittenBytes = 0;
                     otaLastFile = filename;
                     otaLastError = "";
 
-                    if (!Update.begin(UPDATE_SIZE_UNKNOWN))
+                    if (isFs)
+                    {
+                        // Musi byc odmontowany zanim zaczniemy nadpisywac ta sama partycje.
+                        LittleFS.end();
+                    }
+
+                    if (!Update.begin(UPDATE_SIZE_UNKNOWN, otaLastCommand))
                     {
                         otaLastError = String("begin failed #") + String(Update.getError());
                         Update.printError(Serial);
@@ -903,6 +944,66 @@ namespace
     ESP.restart(); });
     }
 
+    // Awaryjna strona konfiguracji WiFi wbudowana w firmware (nie zalezy od LittleFS).
+    // Serwowana zawsze, gdy na LittleFS nie ma jeszcze wgranego /index.html (np. swiezy
+    // firmware bez uploadfs, urzadzenie w trybie AP) - inaczej pierwsze uruchomienie w
+    // trybie AP konczyloby sie 404 bez zadnego sposobu na wpisanie danych WiFi.
+    const char *kSetupPageHtml = R"HTML(<!doctype html><html><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>ReefLamp - konfiguracja WiFi</title>
+<style>
+body{font-family:sans-serif;max-width:420px;margin:24px auto;padding:0 16px;background:#111;color:#eee}
+input[type=text],input[type=password]{width:100%;padding:8px;margin:6px 0;box-sizing:border-box;font-size:16px}
+button{width:100%;padding:10px;margin-top:12px;font-size:16px}
+#msg{margin-top:12px;white-space:pre-wrap}
+label{font-size:14px;color:#aaa}
+.chk{display:flex;align-items:center;gap:8px;margin:10px 0}
+.chk input{width:auto;margin:0}
+#static-fields{display:none}
+</style></head><body>
+<h2>ReefLamp - pierwsza konfiguracja WiFi</h2>
+<p>Panel SPA nie jest jeszcze wgrany na urzadzenie (brak LittleFS). Wpisz dane sieci domowej,
+aby urzadzenie sie z nia polaczylo - pelny panel bedzie dostepny po wgraniu systemu plikow.</p>
+<label>SSID</label><input type="text" id="ssid" autocapitalize="off" autocorrect="off">
+<label>Haslo</label><input type="password" id="password">
+<div class="chk"><input type="checkbox" id="dhcp" checked onchange="toggleStatic()"><label for="dhcp">DHCP (automatyczny adres IP)</label></div>
+<div id="static-fields">
+<label>Adres IP</label><input type="text" id="static_ip" placeholder="192.168.0.160">
+<label>Brama</label><input type="text" id="gateway" placeholder="192.168.0.1">
+<label>Maska podsieci</label><input type="text" id="subnet" placeholder="255.255.255.0" value="255.255.255.0">
+</div>
+<button onclick="save()">Zapisz i polacz</button>
+<div id="msg"></div>
+<script>
+function toggleStatic(){
+  document.getElementById('static-fields').style.display = document.getElementById('dhcp').checked ? 'none' : 'block';
+}
+async function save(){
+  const ssid = document.getElementById('ssid').value;
+  const password = document.getElementById('password').value;
+  const dhcp = document.getElementById('dhcp').checked;
+  const msg = document.getElementById('msg');
+  msg.textContent = 'Wysylanie...';
+  const payload = {ssid, password, dhcp, apply_now:true};
+  if (!dhcp) {
+    payload.static_ip = document.getElementById('static_ip').value;
+    payload.gateway = document.getElementById('gateway').value;
+    payload.subnet = document.getElementById('subnet').value;
+  }
+  try {
+    const r = await fetch('/api/wifi_config', {
+      method:'POST',
+      headers:{'Content-Type':'application/json'},
+      body: JSON.stringify(payload)
+    });
+    const j = await r.json();
+    msg.textContent = r.ok ? 'Zapisano. Urzadzenie probuje sie polaczyc z siecia...' : ('Blad: ' + JSON.stringify(j));
+  } catch (e) {
+    msg.textContent = 'Blad: ' + e.message;
+  }
+}
+</script></body></html>)HTML";
+
     void registerMiscEndpoints()
     {
         server.on("/health", HTTP_GET, [](AsyncWebServerRequest *request)
@@ -915,7 +1016,8 @@ namespace
     doc["uptime_ms"] = millis();
     sendJson(request, doc); });
 
-        server.serveStatic("/", LittleFS, "/").setDefaultFile("index.html");
+        // no-cache: chroni przed serwowaniem przez przegladarke starych JS/CSS/HTML po aktualizacji.
+        server.serveStatic("/", LittleFS, "/").setDefaultFile("index.html").setCacheControl("no-cache");
 
         server.onNotFound([](AsyncWebServerRequest *request)
                           {
@@ -925,7 +1027,11 @@ namespace
       request->send(404, "application/json", "{\"ok\":false,\"error\":\"not found\"}");
       return;
     }
-    request->send(LittleFS, "/index.html", "text/html"); });
+    if (LittleFS.exists("/index.html")) {
+      request->send(LittleFS, "/index.html", "text/html");
+      return;
+    }
+    request->send(200, "text/html", kSetupPageHtml); });
     }
 
 } // namespace
