@@ -6,7 +6,7 @@ window.appState = {
         { id: 2, name: 'Royal Blue', wavelength: '450nm', brightness: 85, timeOn: '06:00', timeOff: '18:00', transition: 30 },
         { id: 3, name: 'Cyan', wavelength: '490nm', brightness: 80, timeOn: '06:30', timeOff: '17:30', transition: 30 },
         { id: 4, name: 'Blue', wavelength: '470nm', brightness: 70, timeOn: '07:00', timeOff: '17:00', transition: 30 },
-        { id: 5, name: 'Deep Red', wavelength: '660nm', brightness: 60, timeOn: '07:30', timeOff: '16:30', transition: 30 },
+        { id: 5, name: 'Deep Red', wavelength: '730nm', brightness: 60, timeOn: '07:30', timeOff: '16:30', transition: 30 },
         { id: 6, name: 'Violet', wavelength: '430nm', brightness: 65, timeOn: '08:00', timeOff: '16:00', transition: 30 },
         { id: 7, name: 'Green', wavelength: '520nm', brightness: 50, timeOn: '08:30', timeOff: '15:30', transition: 30 },
         { id: 8, name: 'Purple', wavelength: '415nm', brightness: 55, timeOn: '09:00', timeOff: '15:00', transition: 30 },

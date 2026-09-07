@@ -163,7 +163,9 @@ document.addEventListener('DOMContentLoaded', () => {
                 const newValue = parseInt(e.target.value);
                 try {
                     setChIndicator('saving', 'Zapisywanie…');
-                    await setChannelBrightness(channelId, newValue);
+                    // Plynne przejscie zamiast natychmiastowego skoku jasnosci -
+                    // nagla zmiana (np. 10%->50%) potrafi przestraszyc ryby.
+                    await setChannelBrightness(channelId, newValue, 1.5);
                     setChIndicator(null, 'Zapisano');
                     setTimeout(() => setChIndicator(null, ''), 500);
                 } catch (err) {
@@ -573,7 +575,9 @@ document.addEventListener('DOMContentLoaded', () => {
                 try {
                     // Unmute global brightness, inaczej harmonogram (który respektuje global mute)
                     // może wyglądać jak "nie działa", bo wszystko jest mnożone przez 0.
-                    try { await apiClient.setGlobalBrightness(100); } catch { }
+                    // Płynne przejście (jak suwak) - bez tego skok jasności na 11 kanałach
+                    // naraz potrafił dać na tyle duży skok poboru prądu, że ESP tracił WiFi.
+                    try { await apiClient.setGlobalBrightness(100, 1.5); } catch { }
                     await apiClient.setAllOn();
                     // Ustaw globalny mnożnik = 1 i odśwież wykres
                     if (window.timelineChart?.setGlobalFactor) window.timelineChart.setGlobalFactor(1.0);
@@ -587,7 +591,8 @@ document.addEventListener('DOMContentLoaded', () => {
             if (btnOff) btnOff.addEventListener('click', async () => {
                 try {
                     // Mute global brightness: zatrzymuje świecenie i harmonogram w sposób spójny.
-                    try { await apiClient.setGlobalBrightness(0); } catch { }
+                    // Płynne przejście (jak suwak) - patrz komentarz przy btnOn.
+                    try { await apiClient.setGlobalBrightness(0, 1.5); } catch { }
                     await apiClient.setAllOff();
                     // Globalny mnożnik = 0 (ciemno) i odśwież wykres
                     if (window.timelineChart?.setGlobalFactor) window.timelineChart.setGlobalFactor(0.0);
@@ -625,7 +630,9 @@ document.addEventListener('DOMContentLoaded', () => {
                 if (gbTimer) clearTimeout(gbTimer);
                 gbTimer = setTimeout(async () => {
                     try {
-                        await apiClient.setGlobalBrightness(v);
+                        // Plynne przejscie - zmiana globalnej jasnosci dotyka od razu
+                        // wszystkich kanalow, wiec nagly skok byłby jeszcze bardziej odczuwalny.
+                        await apiClient.setGlobalBrightness(v, 1.5);
                         await syncGlobalBrightnessFromDevice(true);
                     } catch (e2) {
                         console.error('global_brightness failed', e2);

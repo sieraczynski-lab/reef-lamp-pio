@@ -4,12 +4,14 @@
 #include <ArduinoJson.h>
 #include <AsyncTCP.h>
 #include <ESPAsyncWebServer.h>
-#include <LittleFS.h>
 #include <Update.h>
 #include <WiFi.h>
+#include <cstring>
+#include <nvs_flash.h>
 
 #include "app_context.h"
 #include "config_manager.h"
+#include "embedded_assets.h"
 #include "mqtt_handler.h"
 
 namespace
@@ -23,13 +25,6 @@ namespace
     size_t otaWrittenBytes = 0;
     String otaLastFile;
     String otaLastError;
-    int otaLastCommand = U_FLASH;
-
-    bool isFilesystemOtaType(const String &type)
-    {
-        return type.equalsIgnoreCase("fs") || type.equalsIgnoreCase("filesystem") ||
-               type.equalsIgnoreCase("littlefs") || type.equalsIgnoreCase("spiffs");
-    }
 
     String getParam(AsyncWebServerRequest *request, const char *name, const String &fallback = "")
     {
@@ -107,6 +102,7 @@ namespace
         server.on("/api/global_brightness", HTTP_GET, [](AsyncWebServerRequest *request)
                   {
     pushHttpEvent("GET /api/global_brightness");
+    float oldGlobal = g_state.globalBrightness;
     if (request->hasParam("f")) {
       g_state.globalBrightness = clamp01(getParamFloat(request, "f", g_state.globalBrightness));
     } else if (request->hasParam("p")) {
@@ -114,7 +110,14 @@ namespace
       g_state.globalBrightness = clamp01(p / 100.0f);
     }
     saveConfigNow();
-    requestManualApply(true);
+
+    // Zmienia jasnosc wszystkich kanalow naraz - bez plynnego przejscia (t=0
+    // domyslnie) potrafilo to dac nagly skok jasnosci calego akwarium naraz.
+    float t = max(0.0f, getParamFloat(request, "t", 0.0f));
+    for (int i = 0; i < CHANNEL_COUNT; i++) {
+      float baseLevel = (oldGlobal > 0.0005f) ? clamp01(g_state.outputLevels[i] / oldGlobal) : g_state.channels[i].brightness;
+      beginChannelTransition(i, clamp01(baseLevel) * g_state.globalBrightness, t);
+    }
 
     JsonDocument doc;
     doc["ok"] = true;
@@ -171,7 +174,10 @@ namespace
     g_state.lastManualEvent.source = "api:set_channel";
 
     saveConfigNow();
-    requestManualApply(true);
+    // t=0 (domyslnie, gdy klient nie poda) = natychmiast, jak dotychczas.
+    // t>0 = plynne przejscie w tle (serviceChannelTransitions w main.cpp),
+    // zeby nagly skok jasnosci (np. 10%->50%) nie straszyl ryb.
+    beginChannelTransition(ch, b * g_state.globalBrightness, t);
 
     JsonDocument doc;
     doc["ok"] = true;
@@ -226,7 +232,7 @@ namespace
       g_state.channels[i].manualOverrideMs = 0;
     }
     g_state.globalBrightness = 1.0f;
-    applyScheduleNow();
+    applyScheduleNow(2.0f); // plynne przejscie - bez tego "Zastosuj harmonogram" po all_off byl natychmiastowym blyskiem
     request->send(200, "application/json", "{\"ok\":true}"); });
     }
 
@@ -751,7 +757,6 @@ namespace
     doc["written_bytes"] = (uint32_t)otaWrittenBytes;
     doc["last_file"] = otaLastFile;
     doc["last_error"] = otaLastError;
-    doc["last_type"] = (otaLastCommand == U_SPIFFS) ? "filesystem" : "firmware";
     doc["version"] = firmwareVersion();
     doc["build_time"] = firmwareBuildTime();
     sendJson(request, doc); });
@@ -759,8 +764,8 @@ namespace
         server.on("/api/ota", HTTP_GET, [](AsyncWebServerRequest *request)
                   { request->send(405, "application/json", "{\"ok\":false,\"error\":\"use POST multipart/form-data\"}"); });
 
-        // POST /api/ota?type=firmware|fs - domyslnie firmware (U_FLASH).
-        // type=fs|filesystem|littlefs|spiffs -> obraz LittleFS (U_SPIFFS), wymaga odmontowania LittleFS przed zapisem.
+        // POST /api/ota - wgrywa nowy firmware (jedyna partycja do aktualizacji,
+        // panel WWW jest wbudowany w firmware, nie zyje juz na osobnej partycji).
         server.on(
             "/api/ota", HTTP_POST,
             [](AsyncWebServerRequest *request)
@@ -782,36 +787,20 @@ namespace
                 {
                     otaLastError = String("Update error #") + String(Update.getError());
                 }
-                // Jesli aktualizowalismy filesystem i sie nie udalo, odmontowany LittleFS
-                // zostalby tak do restartu - zamontuj z powrotem, zeby urzadzenie dzialalo dalej.
-                if (otaLastCommand == U_SPIFFS)
-                {
-                    LittleFS.begin(true);
-                }
                 request->send(500, "application/json", "{\"ok\":false,\"error\":\"ota failed\"}");
             },
             [](AsyncWebServerRequest *request, String filename, size_t index, uint8_t *data, size_t len, bool final)
             {
                 if (index == 0)
                 {
-                    String type = getParam(request, "type", "firmware");
-                    bool isFs = isFilesystemOtaType(type);
-                    otaLastCommand = isFs ? U_SPIFFS : U_FLASH;
-
-                    pushHttpEvent(String("POST /api/ota file=") + filename + " type=" + (isFs ? "filesystem" : "firmware"));
+                    pushHttpEvent(String("POST /api/ota file=") + filename);
                     otaInProgress = true;
                     otaLastOk = false;
                     otaWrittenBytes = 0;
                     otaLastFile = filename;
                     otaLastError = "";
 
-                    if (isFs)
-                    {
-                        // Musi byc odmontowany zanim zaczniemy nadpisywac ta sama partycje.
-                        LittleFS.end();
-                    }
-
-                    if (!Update.begin(UPDATE_SIZE_UNKNOWN, otaLastCommand))
+                    if (!Update.begin(UPDATE_SIZE_UNKNOWN, U_FLASH))
                     {
                         otaLastError = String("begin failed #") + String(Update.getError());
                         Update.printError(Serial);
@@ -944,65 +933,25 @@ namespace
     ESP.restart(); });
     }
 
-    // Awaryjna strona konfiguracji WiFi wbudowana w firmware (nie zalezy od LittleFS).
-    // Serwowana zawsze, gdy na LittleFS nie ma jeszcze wgranego /index.html (np. swiezy
-    // firmware bez uploadfs, urzadzenie w trybie AP) - inaczej pierwsze uruchomienie w
-    // trybie AP konczyloby sie 404 bez zadnego sposobu na wpisanie danych WiFi.
-    const char *kSetupPageHtml = R"HTML(<!doctype html><html><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<title>ReefLamp - konfiguracja WiFi</title>
-<style>
-body{font-family:sans-serif;max-width:420px;margin:24px auto;padding:0 16px;background:#111;color:#eee}
-input[type=text],input[type=password]{width:100%;padding:8px;margin:6px 0;box-sizing:border-box;font-size:16px}
-button{width:100%;padding:10px;margin-top:12px;font-size:16px}
-#msg{margin-top:12px;white-space:pre-wrap}
-label{font-size:14px;color:#aaa}
-.chk{display:flex;align-items:center;gap:8px;margin:10px 0}
-.chk input{width:auto;margin:0}
-#static-fields{display:none}
-</style></head><body>
-<h2>ReefLamp - pierwsza konfiguracja WiFi</h2>
-<p>Panel SPA nie jest jeszcze wgrany na urzadzenie (brak LittleFS). Wpisz dane sieci domowej,
-aby urzadzenie sie z nia polaczylo - pelny panel bedzie dostepny po wgraniu systemu plikow.</p>
-<label>SSID</label><input type="text" id="ssid" autocapitalize="off" autocorrect="off">
-<label>Haslo</label><input type="password" id="password">
-<div class="chk"><input type="checkbox" id="dhcp" checked onchange="toggleStatic()"><label for="dhcp">DHCP (automatyczny adres IP)</label></div>
-<div id="static-fields">
-<label>Adres IP</label><input type="text" id="static_ip" placeholder="192.168.0.160">
-<label>Brama</label><input type="text" id="gateway" placeholder="192.168.0.1">
-<label>Maska podsieci</label><input type="text" id="subnet" placeholder="255.255.255.0" value="255.255.255.0">
-</div>
-<button onclick="save()">Zapisz i polacz</button>
-<div id="msg"></div>
-<script>
-function toggleStatic(){
-  document.getElementById('static-fields').style.display = document.getElementById('dhcp').checked ? 'none' : 'block';
-}
-async function save(){
-  const ssid = document.getElementById('ssid').value;
-  const password = document.getElementById('password').value;
-  const dhcp = document.getElementById('dhcp').checked;
-  const msg = document.getElementById('msg');
-  msg.textContent = 'Wysylanie...';
-  const payload = {ssid, password, dhcp, apply_now:true};
-  if (!dhcp) {
-    payload.static_ip = document.getElementById('static_ip').value;
-    payload.gateway = document.getElementById('gateway').value;
-    payload.subnet = document.getElementById('subnet').value;
-  }
-  try {
-    const r = await fetch('/api/wifi_config', {
-      method:'POST',
-      headers:{'Content-Type':'application/json'},
-      body: JSON.stringify(payload)
-    });
-    const j = await r.json();
-    msg.textContent = r.ok ? 'Zapisano. Urzadzenie probuje sie polaczyc z siecia...' : ('Blad: ' + JSON.stringify(j));
-  } catch (e) {
-    msg.textContent = 'Blad: ' + e.message;
-  }
-}
-</script></body></html>)HTML";
+    const EmbeddedAsset *findEmbeddedAsset(const char *path)
+    {
+        for (size_t i = 0; i < EMBEDDED_ASSETS_COUNT; i++)
+        {
+            if (strcmp(EMBEDDED_ASSETS[i].path, path) == 0)
+                return &EMBEDDED_ASSETS[i];
+        }
+        return nullptr;
+    }
+
+    void sendEmbeddedAsset(AsyncWebServerRequest *request, const EmbeddedAsset *asset)
+    {
+        AsyncWebServerResponse *resp = request->beginResponse(200, asset->mime, asset->data, asset->len);
+        if (asset->gzip)
+            resp->addHeader("Content-Encoding", "gzip");
+        // no-cache: chroni przed serwowaniem przez przegladarke starych JS/CSS/HTML po aktualizacji firmware'u.
+        resp->addHeader("Cache-Control", "no-cache");
+        request->send(resp);
+    }
 
     void registerMiscEndpoints()
     {
@@ -1014,24 +963,115 @@ async function save(){
     doc["build_time"] = firmwareBuildTime();
     doc["board"] = firmwareBoard();
     doc["uptime_ms"] = millis();
+    // MAC interfejsu STA - do filtrowania logow hostapd na routerze po
+    // konkretnym urzadzeniu, zamiast zgadywac przez ARP (AP i STA maja rozne MAC).
+    doc["sta_mac"] = g_staMacAddress;
+    doc["ap_mac"] = WiFi.softAPmacAddress();
+    // Surowy wl_status_t z ostatniej proby connectSta(): 0=IDLE 1=NO_SSID_AVAIL
+    // 2=SCAN_COMPLETED 3=CONNECTED(nie powinno tu byc) 4=CONNECT_FAILED
+    // 5=CONNECTION_LOST 6=DISCONNECTED 255=NO_SHIELD/nie probowano jeszcze.
+    doc["last_wifi_status"] = g_lastWifiStatus;
+    // Podejrzenie: powtarzajace sie pelne zapisy configu przy kazdym boocie
+    // (blok ratunkowy) mogly wyczerpac partycje NVS (0x5000 = 20KB) tak jak w
+    // kryzysie sprzed kilku dni na zapasowym ESP - to moglo by wyjasnic czemu
+    // STA (skan/MAC) nie dziala mimo ze AP nadaje normalnie.
+    {
+        nvs_stats_t nvsStats;
+        if (nvs_get_stats(nullptr, &nvsStats) == ESP_OK)
+        {
+            JsonObject nvs = doc["nvs"].to<JsonObject>();
+            nvs["used_entries"] = nvsStats.used_entries;
+            nvs["free_entries"] = nvsStats.free_entries;
+            nvs["total_entries"] = nvsStats.total_entries;
+            nvs["namespace_count"] = nvsStats.namespace_count;
+        }
+    }
+    // Poza /api/ celowo - diagnostyka niestabilnosci "wszystkie /api/* zwracaja
+    // not found w trybie AP" nie moze zalezec od trasy, ktora akurat moze byc
+    // zepsuta w danym momencie.
+    doc["ap_mode"] = g_apMode;
+    doc["wifi_connected"] = g_wifiConnected;
+    doc["free_heap"] = ESP.getFreeHeap();
+    doc["min_free_heap"] = ESP.getMinFreeHeap();
+    doc["max_alloc_heap"] = ESP.getMaxAllocHeap();
+    doc["http_log_count"] = httpLogCount;
+    JsonArray arr = doc["recent_http"].to<JsonArray>();
+    uint32_t start = httpLogCount > 30 ? (httpLogCount - 30) : 0;
+    for (uint32_t i = start; i < httpLogCount; i++) {
+      arr.add(httpLog[i % 64]);
+    }
+    // Skan z czystego STA zrobiony na starcie setup(), zanim wlaczyl sie
+    // jakikolwiek AP - wiarygodny odczyt sygnalu z lokalizacji urzadzenia.
+    doc["wifi_scan_count"] = g_wifiScanCount;
+    JsonArray scanArr = doc["wifi_scan"].to<JsonArray>();
+    for (int i = 0; i < g_wifiScanCount; i++) {
+      JsonObject o = scanArr.add<JsonObject>();
+      o["ssid"] = g_wifiScanResults[i].ssid;
+      o["rssi"] = g_wifiScanResults[i].rssi;
+    }
     sendJson(request, doc); });
 
-        // no-cache: chroni przed serwowaniem przez przegladarke starych JS/CSS/HTML po aktualizacji.
-        server.serveStatic("/", LittleFS, "/").setDefaultFile("index.html").setCacheControl("no-cache");
+        // Poza /api/ z tego samego powodu co /health. Pokazuje realny RSSI sieci
+        // widocznych z fizycznej lokalizacji urzadzenia - diagnostyka "czy to w
+        // ogole kwestia sygnalu" zamiast zgadywania. Dziala tez w trybie AP
+        // (WiFi.scanNetworks() wlacza STA obok istniejacego AP, nie zrywa go).
+        server.on("/wifiscan", HTTP_GET, [](AsyncWebServerRequest *request)
+                  {
+    int n = WiFi.scanNetworks();
+    JsonDocument doc;
+    doc["ok"] = true;
+    doc["count"] = n;
+    JsonArray arr = doc["networks"].to<JsonArray>();
+    for (int i = 0; i < n; i++) {
+      JsonObject o = arr.add<JsonObject>();
+      o["ssid"] = WiFi.SSID(i);
+      o["rssi"] = WiFi.RSSI(i);
+      o["channel"] = WiFi.channel(i);
+      o["enc"] = (int)WiFi.encryptionType(i);
+    }
+    WiFi.scanDelete();
+    sendJson(request, doc); });
+
+        // Panel WWW jest wbudowany w firmware (embedded_assets.h) - dostepny od
+        // pierwszego rozruchu, rowniez w trybie AP, bez zaleznosci od systemu plikow.
+        // "/" jawnie (zamiast polegac na onNotFound) - z jakiegos powodu sam root
+        // przez onNotFound sie zawieszal, mimo ze "/index.html" dzialalo poprawnie.
+        server.on("/", HTTP_GET, [](AsyncWebServerRequest *request)
+                  {
+    const EmbeddedAsset *index = findEmbeddedAsset("/index.html");
+    if (index) {
+      sendEmbeddedAsset(request, index);
+      return;
+    }
+    request->send(404, "text/plain", "index.html not embedded"); });
 
         server.onNotFound([](AsyncWebServerRequest *request)
                           {
     String url = request->url();
-    pushHttpEvent(String("404 ") + url);
-    if (url.startsWith("/api/")) {
+    if (request->method() != HTTP_GET) {
+      pushHttpEvent(String("404 ") + url);
       request->send(404, "application/json", "{\"ok\":false,\"error\":\"not found\"}");
       return;
     }
-    if (LittleFS.exists("/index.html")) {
-      request->send(LittleFS, "/index.html", "text/html");
+    if (url.startsWith("/api/")) {
+      pushHttpEvent(String("404 ") + url);
+      request->send(404, "application/json", "{\"ok\":false,\"error\":\"not found\"}");
       return;
     }
-    request->send(200, "text/html", kSetupPageHtml); });
+
+    const EmbeddedAsset *asset = findEmbeddedAsset(url.c_str());
+    if (asset) {
+      sendEmbeddedAsset(request, asset);
+      return;
+    }
+
+    // SPA fallback: kazda nieznana sciezka (routing po stronie przegladarki) -> index.html
+    const EmbeddedAsset *index = findEmbeddedAsset("/index.html");
+    if (index) {
+      sendEmbeddedAsset(request, index);
+      return;
+    }
+    request->send(404, "text/plain", "index.html not embedded"); });
     }
 
 } // namespace

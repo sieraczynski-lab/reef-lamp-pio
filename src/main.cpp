@@ -3,10 +3,10 @@
 #include <ArduinoOTA.h>
 #include <DallasTemperature.h>
 #include <ESPmDNS.h>
-#include <LittleFS.h>
 #include <OneWire.h>
 #include <WiFi.h>
 #include <Wire.h>
+#include <esp_wifi.h>
 
 #include <cmath>
 #include <ctime>
@@ -31,19 +31,45 @@ namespace
     constexpr uint32_t kEnergyTickMs = 120000;
     constexpr uint32_t kTempTickMs = 120000;
     constexpr uint32_t kOverrideWindowMs = 10UL * 60UL * 1000UL;
+    // Config (NVS) zapisuje sie znacznie rzadziej niz licza sie liczniki energii w RAM -
+    // co 120s zapisywalismy caly config (kilkaset kluczy) na NVS, co zapelnialo partycje
+    // (phy_init zaczynal zglaszac brak miejsca). Odczyt /api/energy_status i tak zawsze
+    // widzi aktualne wartosci z RAM, tylko trwaly zapis jest rzadszy.
+    constexpr uint32_t kConfigSaveIntervalMs = 10UL * 60UL * 1000UL;
 
     Adafruit_PWMServoDriver g_pca(kPcaAddress);
     OneWire g_oneWire(kPinOneWire);
     DallasTemperature g_dallas(&g_oneWire);
 
+    // Plynne przejscie recznej zmiany jasnosci (suwak) - bez tego skok np. 10%->50%
+    // byl natychmiastowy i straszyl ryby. Harmonogram (applyScheduleNow) pomija
+    // kanaly z aktywnym przejsciem, zeby nie przerywac go co sekunde.
+    struct ChannelTransition
+    {
+        bool active = false;
+        float fromLevel = 0.0f;
+        float toLevel = 0.0f;
+        uint32_t startMs = 0;
+        uint32_t durationMs = 0;
+    };
+    ChannelTransition g_channelTransition[CHANNEL_COUNT];
+
     uint32_t g_lastSchedulerMs = 0;
     uint32_t g_lastEnergyMs = 0;
     uint32_t g_lastTempMs = 0;
     uint32_t g_lastCoverCycleMs = 0;
+    uint32_t g_lastConfigSaveMs = 0;
     int g_lastEnergyResetDay = -1;
+
+    // Czy zegar systemowy (NTP) zostal choc raz poprawnie zsynchronizowany od
+    // startu. Dopoki to false, currentMinuteOfDay() zwracalby fikcyjna godzine
+    // liczona z uptime'u (millis()) - applyScheduleNow() z tego korzysta, wiec
+    // musi wiedziec kiedy "godzina" jest prawdziwa a kiedy zmyslona.
+    bool g_timeEverSynced = false;
 
     bool connectSta(uint32_t timeoutMs);
     void startFallbackAp();
+    void performBootWifiScan();
     void applyOutputsForCurrentState();
     void updateFanFromTemperature();
     void updateCoverFanCycle();
@@ -58,6 +84,20 @@ volatile bool g_wifiReconnectRequested = false;
 volatile bool g_mqttReconnectRequested = false;
 bool g_apMode = false;
 bool g_wifiConnected = false;
+
+// Wynik skanu WiFi zrobionego na samym poczatku setup(), w czystym trybie STA
+// (przed jakimkolwiek AP/polaczeniem) - zeby miec wiarygodny odczyt sygnalu z
+// fizycznej lokalizacji urzadzenia, bez niepewnosci skanowania rownolegle z
+// wlasnym hotspotem (ESP32 zawodnie skanuje przy jednoczesnie aktywnym AP).
+WifiScanEntry g_wifiScanResults[kWifiScanMax];
+int g_wifiScanCount = 0;
+// WiFi.macAddress() zwraca same zera gdy STA jest akurat nieaktywne (np. po
+// przejsciu w tryb AP) - zapisujemy prawdziwy adres raz, gdy STA jest wlaczone.
+String g_staMacAddress;
+// Ostatni surowy wifi_status_t z proby polaczenia (WL_NO_SSID_AVAIL=1 gdyby
+// STA w ogole nie widzialo sieci, WL_CONNECT_FAILED=4 zle haslo, itd.) -
+// rozroznia "nie widze sieci wcale" od innych przyczyn niepowodzenia.
+int g_lastWifiStatus = -1;
 
 #ifndef FW_VERSION
 #define FW_VERSION "reefLamp-dev"
@@ -141,7 +181,10 @@ int currentMinuteOfDay()
 {
     struct tm ti;
     if (getLocalTime(&ti, 5))
+    {
+        g_timeEverSynced = true;
         return ti.tm_hour * 60 + ti.tm_min;
+    }
     uint32_t sec = millis() / 1000UL;
     return (sec / 60UL) % MINUTES_PER_DAY;
 }
@@ -185,19 +228,95 @@ void logHttpEvent(const String &)
     // Implementacja jest po stronie web_server_handler.
 }
 
+// 2026-09-07: esp_wifi_set_max_tx_power() (wywolanie ESP-IDF z pominieciem
+// Arduino) podejrzewany o psucie inicjalizacji radia STA - od czasu jego
+// wprowadzenia sta_mac zawsze wraca zerami i scanNetworks() zawsze 0, nawet
+// gdy AP dziala normalnie z dobrym sygnalem. Cofniete na bezpieczne, dobrze
+// przetestowane API Arduino, zeby to zweryfikowac - kosztem ~2dB (18dBm
+// zamiast prawdziwych 20dBm), ale bez ryzyka psucia calego STA.
+void setMaxWifiTxPower()
+{
+    WiFi.setTxPower(WIFI_POWER_19_5dBm);
+}
+
 void setOE(bool disabled)
 {
     digitalWrite(kPinOe, disabled ? HIGH : LOW);
 }
+
+// Ponizej ok. 0.5-1% wypelnienia impuls PWM jest za krotki, zeby sterownik LED
+// przelaczyl sie czysto - to widac jako migotanie przy przejsciu przez okolice
+// zera (wschod/zachod harmonogramu). Odpowiednik ESPHome min_power+zero_means_zero:
+// logiczne 0 to fizyczne 0, a kazda wartosc >0 od razu "przeskakuje" powyzej tej
+// strefy zamiast przez nia plynnie przechodzic.
+constexpr float kMinPwmFloor = 0.01f;
+
+// Okablowanie sterownika LED: CH1 (index 0) jest napędzany wprost, ale CH2-CH11
+// (index 1-10) są elektrycznie odwrócone (tranzystory sterujące) - oryginalny
+// oswietlenie/esphome/main.yaml deklaruje to jako `inverted: true` dla
+// pwm_channel_1..pwm_channel_10, a pwm_channel_0 (CH1) i kanał wentylatora
+// (kPcaTempFanChannel) zostają bez inwersji. Rejestr PCA9685 = 0 dla
+// odwróconego kanału oznacza PEŁNĄ jasność, nie "wyłączony" - stąd zarówno
+// odwrotne ściemnianie na CH2-CH11, jak i błąd bezpieczeństwa gdzie zapis
+// zera przy braku WiFi zapalał te kanały na pełną moc zamiast je gasić.
+constexpr bool kChannelInverted[CHANNEL_COUNT] = {
+    false, // CH1
+    true, true, true, true, true, true, true, true, true, true // CH2..CH11
+};
 
 void setChannelOutput(int chIdx, float level)
 {
     if (chIdx < 0 || chIdx >= CHANNEL_COUNT)
         return;
     float l = clamp01(level);
-    uint16_t pwm = (uint16_t)roundf(l * 4095.0f);
+    float driven = (l <= 0.0f) ? 0.0f : (kMinPwmFloor + (1.0f - kMinPwmFloor) * l);
+    if (kChannelInverted[chIdx])
+        driven = 1.0f - driven;
+    uint16_t pwm = (uint16_t)roundf(driven * 4095.0f);
     g_state.outputLevels[chIdx] = l;
     g_pca.setPWM(chIdx, 0, pwm);
+}
+
+// Rozpoczyna plynne przejscie wyjscia kanalu do nowego poziomu (np. po recznej
+// zmianie suwakiem). durationS<=0 = natychmiast (bez rampy). toLevel jest w
+// przestrzeni "po globalBrightness", czyli tej samej co g_state.outputLevels.
+void beginChannelTransition(int chIdx, float toLevelOutput, float durationS)
+{
+    if (chIdx < 0 || chIdx >= CHANNEL_COUNT)
+        return;
+    toLevelOutput = clamp01(toLevelOutput);
+    if (durationS <= 0.0f)
+    {
+        g_channelTransition[chIdx].active = false;
+        setChannelOutput(chIdx, toLevelOutput);
+        return;
+    }
+    g_channelTransition[chIdx].active = true;
+    g_channelTransition[chIdx].fromLevel = g_state.outputLevels[chIdx];
+    g_channelTransition[chIdx].toLevel = toLevelOutput;
+    g_channelTransition[chIdx].startMs = millis();
+    g_channelTransition[chIdx].durationMs = (uint32_t)(durationS * 1000.0f);
+}
+
+void serviceChannelTransitions()
+{
+    uint32_t now = millis();
+    for (int i = 0; i < CHANNEL_COUNT; i++)
+    {
+        if (!g_channelTransition[i].active)
+            continue;
+        uint32_t elapsed = now - g_channelTransition[i].startMs;
+        if (elapsed >= g_channelTransition[i].durationMs)
+        {
+            setChannelOutput(i, g_channelTransition[i].toLevel);
+            g_channelTransition[i].active = false;
+            continue;
+        }
+        float frac = (float)elapsed / (float)g_channelTransition[i].durationMs;
+        float level = g_channelTransition[i].fromLevel +
+                      (g_channelTransition[i].toLevel - g_channelTransition[i].fromLevel) * frac;
+        setChannelOutput(i, level);
+    }
 }
 
 void setCoverFanOutput(float level)
@@ -239,9 +358,19 @@ void updateMoonPhase()
     g_state.moon.setMin = set;
 }
 
-void applyScheduleNow()
+void applyScheduleNow(float rampSeconds)
 {
     int nowMin = currentMinuteOfDay();
+
+    // Bez choc jednej udanej synchronizacji NTP od startu nowMin bylby liczony
+    // z uptime'u (fikcyjna godzina) - moglby przypadkiem "trafic" w okno
+    // harmonogramu jakiegos kanalu i zapalic go na pelnej jasnosci mimo ze
+    // naprawde jest np. noc. Dopoki prawdziwy czas nie jest znany, automatyka
+    // nic nie zmienia (kanaly zostaja tam gdzie je ustawil boot: patrz setup()).
+    // Reczne sterowanie (suwaki) dziala normalnie - nie przechodzi przez ta funkcje.
+    if (!g_timeEverSynced)
+        return;
+
     uint32_t nowMs = millis();
 
     struct tm ti;
@@ -254,6 +383,12 @@ void applyScheduleNow()
 
     for (int i = 0; i < CHANNEL_COUNT; i++)
     {
+        // Kanal z aktywnym plynnym przejsciem (np. po ruszeniu suwakiem) jest
+        // obslugiwany przez serviceChannelTransitions() - harmonogram by co
+        // sekunde przerywal je skokiem do docelowej wartosci.
+        if (g_channelTransition[i].active)
+            continue;
+
         bool manualActive = g_state.channels[i].manualOverrideMs > 0 &&
                             (nowMs - g_state.channels[i].manualOverrideMs) < kOverrideWindowMs;
 
@@ -313,7 +448,11 @@ void applyScheduleNow()
             target *= f;
         }
 
-        setChannelOutput(i, target * g_state.globalBrightness);
+        float finalLevel = target * g_state.globalBrightness;
+        if (rampSeconds > 0.0f)
+            beginChannelTransition(i, finalLevel, rampSeconds);
+        else
+            setChannelOutput(i, finalLevel);
     }
 
     g_state.scheduleActiveMask = activeMask;
@@ -412,28 +551,53 @@ namespace
         if (!g_wifi.configured || g_wifi.ssid.isEmpty())
             return false;
 
-        WiFi.mode(WIFI_STA);
-        WiFi.disconnect(true, true);
-        delay(150);
-
-        if (!g_wifi.dhcp && g_wifi.staticIp.length() > 0 && g_wifi.gateway.length() > 0)
+        // ESPHome's own WiFi component retries association indefinitely with
+        // backoff; a single attempt here can fail on marginal signal where a
+        // second/third would succeed (confirmed on the production lamp: same
+        // credentials, same physical spot, worked fine under ESPHome but a
+        // single 15s attempt here kept losing to AP fallback). Retry a few
+        // times before the caller gives up and falls back to its own AP.
+        constexpr int kMaxAttempts = 4;
+        for (int attempt = 0; attempt < kMaxAttempts; attempt++)
         {
-            IPAddress ip;
-            IPAddress gw;
-            IPAddress sn;
-            bool ok = ip.fromString(g_wifi.staticIp) && gw.fromString(g_wifi.gateway) &&
-                      sn.fromString(g_wifi.subnet.length() ? g_wifi.subnet : "255.255.255.0");
-            if (ok)
-                WiFi.config(ip, gw, sn);
-        }
+            // 2026-09-07: WiFi.status() po nieudanych probach zwracal 254 -
+            // niepoprawna wartosc wl_status_t (to bity w event-groupie FreeRTOS,
+            // 254 wyglada na uszkodzony/wyscigowy stan, nie realny kod bledu).
+            // Podejrzenie: zbyt szybkie disconnect+begin w petli nie daje
+            // sterownikowi WiFi czasu na czyste posprzatanie miedzy probami.
+            // Pelny power-cycle radia (WIFI_OFF) + dluzsza przerwa zamiast
+            // samego disconnect().
+            WiFi.mode(WIFI_OFF);
+            delay(300);
+            WiFi.mode(WIFI_STA);
+            setMaxWifiTxPower(); // prawdziwe 20dBm - patrz komentarz przy definicji
+            // Oryginalny oswietlenie mial jawne "power_save_mode: none" - domyslny
+            // tryb oszczedzania energii radia usypia je miedzy nasluchami, co przy
+            // slabym sygnale moze byc roznica miedzy "czasem sie laczy" a "nigdy".
+            WiFi.setSleep(false);
+            delay(500);
 
-        WiFi.begin(g_wifi.ssid.c_str(), g_wifi.password.c_str());
-        uint32_t start = millis();
-        while (millis() - start < timeoutMs)
-        {
-            if (WiFi.status() == WL_CONNECTED)
-                return true;
-            delay(250);
+            if (!g_wifi.dhcp && g_wifi.staticIp.length() > 0 && g_wifi.gateway.length() > 0)
+            {
+                IPAddress ip;
+                IPAddress gw;
+                IPAddress sn;
+                bool ok = ip.fromString(g_wifi.staticIp) && gw.fromString(g_wifi.gateway) &&
+                          sn.fromString(g_wifi.subnet.length() ? g_wifi.subnet : "255.255.255.0");
+                if (ok)
+                    WiFi.config(ip, gw, sn);
+            }
+
+            WiFi.begin(g_wifi.ssid.c_str(), g_wifi.password.c_str());
+            uint32_t start = millis();
+            while (millis() - start < timeoutMs)
+            {
+                if (WiFi.status() == WL_CONNECTED)
+                    return true;
+                delay(250);
+            }
+            g_lastWifiStatus = (int)WiFi.status();
+            Serial.printf("WiFi STA attempt %d/%d failed, status=%d\n", attempt + 1, kMaxAttempts, g_lastWifiStatus);
         }
         return false;
     }
@@ -441,8 +605,31 @@ namespace
     void startFallbackAp()
     {
         WiFi.mode(WIFI_AP);
+        setMaxWifiTxPower();
         String ap = String("ReefLamp-Setup-") + String((uint32_t)ESP.getEfuseMac(), HEX).substring(6);
         WiFi.softAP(ap.c_str(), "reefsetup123");
+    }
+
+    // Skan zrobiony w czystym trybie STA, przed jakimkolwiek AP/polaczeniem -
+    // wiarygodny odczyt sygnalu z fizycznej lokalizacji urzadzenia. Wynik trafia
+    // do g_wifiScanResults/g_wifiScanCount, odczyt przez /health.
+    void performBootWifiScan()
+    {
+        WiFi.mode(WIFI_STA);
+        setMaxWifiTxPower();
+        WiFi.setSleep(false); // jak "power_save_mode: none" w oryginalnym oswietlenie
+        delay(150);           // czas na ustabilizowanie radia po zmianie trybu - bez
+                               // tego scanNetworks() potrafil zwrocic falszywe "0 sieci"
+        g_staMacAddress = WiFi.macAddress();
+        int n = WiFi.scanNetworks();
+        g_wifiScanCount = 0;
+        for (int i = 0; i < n && g_wifiScanCount < kWifiScanMax; i++)
+        {
+            g_wifiScanResults[g_wifiScanCount].ssid = WiFi.SSID(i);
+            g_wifiScanResults[g_wifiScanCount].rssi = WiFi.RSSI(i);
+            g_wifiScanCount++;
+        }
+        WiFi.scanDelete();
     }
 
     void serviceWifiReconnect()
@@ -472,23 +659,37 @@ void setup()
     delay(150);
 
     pinMode(kPinOe, OUTPUT);
-    setOE(false);
+    setOE(true); // wyjscia zablokowane od pierwszej instrukcji - patrz uzasadnienie nizej
 
     pinMode(kPinCoverFan, OUTPUT);
     analogWrite(kPinCoverFan, 0);
 
     Wire.begin(kPinSda, kPinScl);
     g_pca.begin();
-    g_pca.setPWMFreq(1000);
+    // Sprzetowe maksimum PCA9685 (25MHz / (4096 x 4)) - minimalizuje widoczne
+    // migotanie przy niskim wypelnieniu, tak jak w oryginalnej konfiguracji ESPHome.
+    g_pca.setPWMFreq(1525.88f);
+
+    // PCA9685 to osobny uklad I2C - jego rejestry PWM PRZETRWAJA reset samego ESP32
+    // (np. przy chwilowym brownoucie albo restarcie po awarii WiFi/NVS), wiec moga
+    // wciaz trzymac jasnosc sprzed resetu (np. pelne poludnie). OE zostaje HIGH
+    // (zablokowane) az do applyOutputsForCurrentState() ponizej, ktore policzy i
+    // zapisze poprawne wartosci - dopiero wtedy wlaczamy fizyczne wyjscia. Bez tego
+    // LEDy swiecilyby stara jasnoscia przez caly czas laczenia z WiFi (do 15s) i
+    // ewentualnego DHCP/NTP - to byla przyczyna "pelnej mocy po awarii WiFi" ze
+    // starego oswietlenie. UWAGA: CH2-CH11 sa sprzetowo odwrocone (patrz
+    // kChannelInverted) - dla nich rejestr PCA9685 = 0 to PELNA jasnosc, nie
+    // wylaczone! Trzeba isc przez setChannelOutput()/setTempFanOutput(), ktore
+    // znaja inwersje, a nie pisac surowe zero bezposrednio do rejestru.
+    for (int i = 0; i < CHANNEL_COUNT; i++)
+        setChannelOutput(i, 0.0f);
+    setTempFanOutput(false);
 
     g_dallas.begin();
 
-    if (!LittleFS.begin(true))
-    {
-        Serial.println("LittleFS mount failed");
-    }
-
     ConfigManager::load();
+
+    performBootWifiScan();
 
     configTime(0, 0, "pool.ntp.org", "time.nist.gov", "time.google.com");
 
@@ -514,6 +715,7 @@ void setup()
 
     updateMoonPhase();
     applyOutputsForCurrentState();
+    setOE(false); // dopiero teraz fizycznie wlaczamy wyjscia - z juz poprawnymi wartosciami
 
     WebServerHandler::begin();
     MqttHandler::begin();
@@ -521,11 +723,7 @@ void setup()
     ArduinoOTA.setHostname(kDeviceName);
     ArduinoOTA.setPassword("reefsetup123");
     ArduinoOTA.onStart([]()
-                       {
-        String type = (ArduinoOTA.getCommand() == U_FLASH) ? "firmware" : "filesystem";
-        Serial.println("OTA start: " + type);
-        if (ArduinoOTA.getCommand() == U_SPIFFS)
-            LittleFS.end(); });
+                       { Serial.println("OTA start: firmware"); });
     ArduinoOTA.onError([](ota_error_t error)
                        { Serial.printf("OTA error[%u]\n", error); });
     ArduinoOTA.begin();
@@ -534,6 +732,7 @@ void setup()
     g_lastEnergyMs = millis();
     g_lastTempMs = millis();
     g_lastCoverCycleMs = millis();
+    g_lastConfigSaveMs = millis();
 }
 
 void loop()
@@ -542,6 +741,7 @@ void loop()
     serviceWifiReconnect();
     ArduinoOTA.handle();
     MqttHandler::loop();
+    serviceChannelTransitions();
 
     uint32_t now = millis();
 
@@ -632,7 +832,11 @@ void loop()
         float deltaWh = p * (120.0f / 3600.0f);
         g_state.energyTotalWh += deltaWh;
         g_state.energyDailyWh += deltaWh;
-        saveConfigNow();
+        if (now - g_lastConfigSaveMs >= kConfigSaveIntervalMs)
+        {
+            g_lastConfigSaveMs = now;
+            saveConfigNow();
+        }
 
         struct tm ti;
         if (getLocalTime(&ti, 5))

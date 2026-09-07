@@ -64,7 +64,7 @@ class ApiClient {
         { id: 2, name: "Royal Blue", wavelength: "450-455nm", brightness: 85, timeOn: "08:00", timeOff: "20:00", transition: 30 },
         { id: 3, name: "Cyan", wavelength: "470-475nm", brightness: 80, timeOn: "08:30", timeOff: "19:30", transition: 30 },
         { id: 4, name: "Blue", wavelength: "460-465nm", brightness: 70, timeOn: "09:00", timeOff: "19:00", transition: 30 },
-        { id: 5, name: "Deep Red", wavelength: "660nm", brightness: 60, timeOn: "09:30", timeOff: "18:30", transition: 30 },
+        { id: 5, name: "Deep Red", wavelength: "730nm", brightness: 60, timeOn: "09:30", timeOff: "18:30", transition: 30 },
         { id: 6, name: "Violet", wavelength: "420nm", brightness: 65, timeOn: "10:00", timeOff: "18:00", transition: 30 },
         { id: 7, name: "Green", wavelength: "520-525nm", brightness: 50, timeOn: "10:30", timeOff: "17:30", transition: 30 },
         { id: 8, name: "Purple", wavelength: "400-410nm", brightness: 55, timeOn: "11:00", timeOff: "17:00", transition: 30 },
@@ -249,13 +249,15 @@ class ApiClient {
     }
   }
 
-  async setGlobalBrightness(percentOrFactor) {
+  async setGlobalBrightness(percentOrFactor, transition = 0) {
     if (this.mode !== 'device') return null;
     // Przyjmujemy wartość 0..100 (procent) lub 0..1 (factor)
     let url = '/api/global_brightness';
     const v = Number(percentOrFactor);
     if (!Number.isFinite(v)) return null;
     if (v <= 1.0) url += `?f=${encodeURIComponent(v)}`; else url += `?p=${encodeURIComponent(v)}`;
+    const t = Math.max(0, Number(transition) || 0);
+    if (t > 0) url += `&t=${encodeURIComponent(t)}`;
     return this._fetchDevice(url);
   }
 

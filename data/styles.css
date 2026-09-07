@@ -824,7 +824,7 @@ label,
 
 .channel-card[data-channel="5"] h3,
 .channel-label.ch-5 {
-    color: var(--ch-uv);
+    color: var(--ch-deep-red);
 }
 
 .channel-card[data-channel="6"] h3,
@@ -854,7 +854,7 @@ label,
 
 .channel-card[data-channel="11"] h3,
 .channel-label.ch-11 {
-    color: var(--ch-deep-red);
+    color: var(--ch-uv);
 }
 
 /* usunięto kropki przy etykietach w Grupach */
@@ -879,7 +879,7 @@ label,
 }
 
 .channel-card[data-channel="5"] .brightness-value {
-    color: var(--ch-uv);
+    color: var(--ch-deep-red);
 }
 
 .channel-card[data-channel="6"] .brightness-value {
@@ -903,7 +903,7 @@ label,
 }
 
 .channel-card[data-channel="11"] .brightness-value {
-    color: var(--ch-deep-red);
+    color: var(--ch-uv);
 }
 
 /* Walidacja unikalności kanałów w grupach */
@@ -1301,7 +1301,7 @@ label,
 }
 
 .status-card #st-schedule .schedule-row.ch-5 span {
-    color: var(--ch-uv);
+    color: var(--ch-deep-red);
 }
 
 .status-card #st-schedule .schedule-row.ch-6 span {
@@ -1325,7 +1325,7 @@ label,
 }
 
 .status-card #st-schedule .schedule-row.ch-11 span {
-    color: var(--ch-deep-red);
+    color: var(--ch-uv);
 }
 
 .fan-temp-editor {

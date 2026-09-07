@@ -28,8 +28,8 @@ struct GroupState
 struct EffectMoon
 {
     int enabled = 0;
-    int intensity = 50;
-    int mask = 0;
+    int intensity = 8;
+    int mask = 174;
     int active = 0;
     int nightStart = 1320;
     int nightEnd = 360;
@@ -95,7 +95,7 @@ struct DeviceState
     float outputLevels[CHANNEL_COUNT] = {0.0f};
     float globalBrightness = 1.0f;
 
-    float fanTempThreshold = 35.0f;
+    float fanTempThreshold = 40.0f;
     float emergencyTempThreshold = 75.0f;
     int fanCurrentLevel = 0;
 
