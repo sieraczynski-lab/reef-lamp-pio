@@ -691,14 +691,24 @@ void setup()
 
     performBootWifiScan();
 
-    configTime(0, 0, "pool.ntp.org", "time.nist.gov", "time.google.com");
-
     if (connectSta(15000))
     {
         g_wifiConnected = true;
         g_apMode = false;
         Serial.printf("WiFi STA connected, IP: %s\n", WiFi.localIP().toString().c_str());
         g_mqttReconnectRequested = true;
+
+        // Dopiero PO udanym polaczeniu STA - configTime()/SNTP wywolane wczesniej
+        // (przed DHCP/DNS) potrafi trwale nie zsynchronizowac zegara przez cala
+        // sesje boot, bo klient SNTP w ESP-IDF nie zawsze ponawia rozwiazywanie
+        // DNS po nieudanej pierwszej probie. Bez dzialajacego NTP applyScheduleNow()
+        // (patrz g_timeEverSynced) nigdy nie aktualizuje wyjsc automatycznie -
+        // kanaly zostaja zamrozone na wartosci sprzed utraty synchronizacji.
+        // configTzTime (nie plain configTime) z pelna regula POSIX TZ zapewnia
+        // poprawne automatyczne przejscie CET/CEST (Polska) zamiast staego offsetu
+        // UTC, ktory przy configTime(0,0,...) powodowal godziny "wygaszania"
+        // przesuniete o 2h wzgledem zegara sciennego.
+        configTzTime("CET-1CEST,M3.5.0,M10.5.0/3", "pool.ntp.org", "time.nist.gov", "time.google.com");
     }
     else
     {

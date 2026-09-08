@@ -7,6 +7,7 @@
 #include <Update.h>
 #include <WiFi.h>
 #include <cstring>
+#include <ctime>
 #include <nvs_flash.h>
 
 #include "app_context.h"
@@ -991,6 +992,22 @@ namespace
     // zepsuta w danym momencie.
     doc["ap_mode"] = g_apMode;
     doc["wifi_connected"] = g_wifiConnected;
+    // Diagnostyka NTP niezalezna od g_timeEverSynced (wewnetrzna linkage w
+    // main.cpp) - bezposredni odczyt getLocalTime(), zeby dalo sie zdalnie
+    // odroznic "zegar zsynchronizowany, harmonogram naprawde tak liczy" od
+    // "wciaz nie zsynchronizowany, wyjscia zamrozone na wartosci z setup()".
+    {
+        struct tm ti;
+        bool synced = getLocalTime(&ti, 5);
+        doc["time_synced"] = synced;
+        doc["epoch"] = (uint32_t)time(nullptr);
+        if (synced)
+        {
+            char buf[32];
+            strftime(buf, sizeof(buf), "%Y-%m-%d %H:%M:%S", &ti);
+            doc["local_time"] = buf;
+        }
+    }
     doc["free_heap"] = ESP.getFreeHeap();
     doc["min_free_heap"] = ESP.getMinFreeHeap();
     doc["max_alloc_heap"] = ESP.getMaxAllocHeap();

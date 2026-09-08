@@ -173,6 +173,64 @@ input[type="time"]::-webkit-calendar-picker-indicator {
 
 /* Firefox – brak bezpośredniej kontroli ikony, ale jasny tekst i ramka pomagają z widocznością */
 
+/* Pola tekstowe/hasłowe/numeryczne w .time-setting (sekcje Sieć WiFi / OTA) –
+   dotąd bez własnego stylu, renderowały się jako natywne białe pola przeglądarki */
+.time-setting input[type="text"],
+.time-setting input[type="password"],
+.time-setting input[type="number"] {
+    background: var(--primary-dark);
+    border: 1px solid var(--primary-light);
+    color: var(--text);
+    padding: 0.5rem 0.65rem;
+    border-radius: 8px;
+    width: 100%;
+    min-width: 120px;
+    font-size: 1rem;
+    caret-color: var(--accent);
+    transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.time-setting input[type="text"]::placeholder,
+.time-setting input[type="password"]::placeholder,
+.time-setting input[type="number"]::placeholder {
+    color: var(--muted-text);
+}
+
+.time-setting input[type="text"]:focus,
+.time-setting input[type="password"]:focus,
+.time-setting input[type="number"]:focus,
+.time-setting input[type="time"]:focus {
+    outline: none;
+    border-color: var(--accent);
+    box-shadow: 0 0 0 2px rgba(0, 212, 255, 0.25);
+}
+
+/* Plik firmware (OTA) – natywny przycisk "Wybierz plik" zamieniony na spójny z resztą UI */
+.time-setting input[type="file"] {
+    color: var(--muted-text);
+    font-size: 0.9rem;
+    width: 100%;
+}
+
+.time-setting input[type="file"]::file-selector-button,
+.time-setting input[type="file"]::-webkit-file-upload-button {
+    background: var(--primary);
+    color: var(--text);
+    border: none;
+    padding: 0.5rem 1rem;
+    border-radius: 5px;
+    margin-right: 0.75rem;
+    cursor: pointer;
+    font-family: inherit;
+    font-size: 0.9rem;
+    transition: background-color 0.2s ease;
+}
+
+.time-setting input[type="file"]::file-selector-button:hover,
+.time-setting input[type="file"]::-webkit-file-upload-button:hover {
+    background: var(--primary-light);
+}
+
 .transition-setting {
     display: grid;
     grid-template-columns: minmax(80px, auto) 1fr;

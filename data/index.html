@@ -594,10 +594,10 @@
                         <label>Hasło</label>
                         <input type="password" id="wifi-password" placeholder="Hasło WiFi">
                     </div>
-                    <div class="time-setting" style="margin-top: 8px; display:flex; align-items:center; gap:8px;">
+                    <label class="channel-checkbox" style="margin-top: 8px;">
                         <input type="checkbox" id="wifi-dhcp" checked>
-                        <label for="wifi-dhcp">DHCP</label>
-                    </div>
+                        <span class="channel-label">DHCP</span>
+                    </label>
                     <div class="time-setting" style="margin-top: 8px;">
                         <label>Static IP</label>
                         <input type="text" id="wifi-static-ip" placeholder="192.168.1.50">
@@ -612,10 +612,10 @@
                     </div>
 
                     <hr style="margin: 12px 0; opacity: .25;">
-                    <div class="time-setting" style="margin-top: 8px; display:flex; align-items:center; gap:8px;">
+                    <label class="channel-checkbox" style="margin-top: 8px;">
                         <input type="checkbox" id="mqtt-enabled">
-                        <label for="mqtt-enabled">Włącz MQTT</label>
-                    </div>
+                        <span class="channel-label">Włącz MQTT</span>
+                    </label>
                     <div class="time-setting" style="margin-top: 8px;">
                         <label>MQTT Host</label>
                         <input type="text" id="mqtt-host" placeholder="192.168.1.10">
