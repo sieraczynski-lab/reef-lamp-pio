@@ -634,8 +634,13 @@ namespace
                     g_wifi.ssid = (const char *)doc["ssid"];
                 if (!doc["password"].isNull())
                 {
+                    // Pusty string tez traktujemy jak "bez zmian" - formularz
+                    // zawsze czysci to pole przy wczytaniu (nigdy nie pokazuje
+                    // prawdziwego hasla), wiec zapis innych pol bez ponownego
+                    // wpisania hasla wysylalby "" i realnie kasowal haslo WiFi
+                    // (dokladnie to zglosil uzytkownik - "urzadzenie przechodzi w AP").
                     String p = (const char *)doc["password"];
-                    if (p != "********")
+                    if (p.length() > 0 && p != "********")
                         g_wifi.password = p;
                 }
                 if (!doc["dhcp"].isNull())
@@ -658,7 +663,7 @@ namespace
                 if (!doc["mqtt_password"].isNull())
                 {
                     String p = (const char *)doc["mqtt_password"];
-                    if (p != "********")
+                    if (p.length() > 0 && p != "********")
                         g_mqtt.password = p;
                 }
                 if (!doc["mqtt_topic"].isNull())
@@ -737,7 +742,7 @@ namespace
                 if (!doc["password"].isNull())
                 {
                     String p = (const char *)doc["password"];
-                    if (p != "********")
+                    if (p.length() > 0 && p != "********")
                         g_mqtt.password = p;
                 }
                 if (!doc["topic"].isNull())

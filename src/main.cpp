@@ -66,14 +66,53 @@ namespace
     // liczona z uptime'u (millis()) - applyScheduleNow() z tego korzysta, wiec
     // musi wiedziec kiedy "godzina" jest prawdziwa a kiedy zmyslona.
     bool g_timeEverSynced = false;
+    // Ustawiane w chwili pierwszej synchronizacji NTP - scheduler robi wtedy jedno
+    // plynne przejscie z "zegara zastepczego" na prawdziwa godzine zamiast skoku.
+    bool g_timeJustSynced = false;
 
-    bool connectSta(uint32_t timeoutMs);
+    // --- Zegar zastepczy (brak NTP) -----------------------------------------
+    // Po zaniku pradu w domu router wstaje dluzej niz lampa - bez WiFi/NTP nie ma
+    // prawdziwej godziny. Wczesniej lampa wtedy w ogole sie nie zapalala (i do tego
+    // utykala na zawsze w trybie AP). Teraz, jesli czas nie zsynchronizuje sie w
+    // kTimeSyncGraceMs od startu, harmonogram liczy sie od "zegara zastepczego",
+    // ktory startuje w POLOWIE cyklu swiecenia (srodek okien wl/wyl kanalow) i dalej
+    // plynie normalnie z millis() - lampa swieci jak w poludnie, a jesli internetu
+    // nie ma dluzej, przechodzi naturalnie przez zachod i noc.
+    // Okno karencji chroni przed rozbłyskiem w nocy przy zwyklym restarcie, gdy
+    // WiFi jest dostepne i NTP przychodzi po kilku sekundach.
+    constexpr uint32_t kTimeSyncGraceMs = 45000;
+    constexpr float kBootRampS = 30.0f;     // plynne rozjasnienie po starcie
+    constexpr float kTimeSyncRampS = 90.0f; // plynne przejscie zastepczy -> prawdziwy czas
+    int g_virtualBaseMin = 720;
+    uint32_t g_virtualBaseMs = 0;
+    bool g_outputsStarted = false;
+
+    // --- WiFi (nieblokujace) -------------------------------------------------
+    // Proby polaczenia ida w loop(), lampa swieci niezaleznie od WiFi.
+    enum class WifiPhase
+    {
+        StaConnecting,
+        StaBackoff,
+        StaConnected,
+        ApOnly,
+    };
+    WifiPhase g_wifiPhase = WifiPhase::StaBackoff;
+    uint32_t g_wifiPhaseMs = 0;
+    uint32_t g_wifiFailSinceMs = 0;
+    int g_wifiAttempt = 0;
+    bool g_mdnsStarted = false;
+    constexpr uint32_t kStaAttemptTimeoutMs = 20000; // jedna proba asocjacji+DHCP
+    constexpr uint32_t kStaBackoffMs = 10000;        // przerwa miedzy probami
+    constexpr uint32_t kApFallbackAfterMs = 3UL * 60UL * 1000UL; // po tylu min bez WiFi wlacz AP
+    constexpr uint32_t kApStaRetryMs = 2UL * 60UL * 1000UL;      // w trybie AP: co tyle ponow STA
+
+    void startStaAttempt();
     void startFallbackAp();
     void performBootWifiScan();
     void applyOutputsForCurrentState();
     void updateFanFromTemperature();
     void updateCoverFanCycle();
-    void serviceWifiReconnect();
+    void serviceWifi();
 
 } // namespace
 
@@ -177,16 +216,60 @@ int hhmmToMin(const String &s)
     return clampInt(h, 0, 23) * 60 + clampInt(m, 0, 59);
 }
 
+// Srodek cyklu swiecenia: srednia kolowa (odporna na okna przez polnoc) ze
+// srodkow okien wl/wyl wszystkich kanalow ktore w ogole swieca.
+static int computeMidPhotoperiodMin()
+{
+    float sx = 0.0f, sy = 0.0f;
+    int n = 0;
+    for (int i = 0; i < CHANNEL_COUNT; i++)
+    {
+        const ChannelState &c = g_state.channels[i];
+        if (c.brightness <= 0.0f || c.autoOn == c.autoOff)
+            continue;
+        int len = ((c.autoOff - c.autoOn) % MINUTES_PER_DAY + MINUTES_PER_DAY) % MINUTES_PER_DAY;
+        int mid = (c.autoOn + len / 2) % MINUTES_PER_DAY;
+        float a = (float)mid / (float)MINUTES_PER_DAY * 2.0f * (float)M_PI;
+        sx += cosf(a);
+        sy += sinf(a);
+        n++;
+    }
+    if (n == 0 || (fabsf(sx) < 1e-3f && fabsf(sy) < 1e-3f))
+        return 720;
+    float a = atan2f(sy, sx);
+    if (a < 0.0f)
+        a += 2.0f * (float)M_PI;
+    return ((int)lroundf(a / (2.0f * (float)M_PI) * MINUTES_PER_DAY)) % MINUTES_PER_DAY;
+}
+
+static void initVirtualClock()
+{
+    g_virtualBaseMin = computeMidPhotoperiodMin();
+    g_virtualBaseMs = millis();
+    Serial.printf("Zegar zastepczy: start o %s (polowa cyklu swiecenia)\n",
+                  minToHHMM(g_virtualBaseMin).c_str());
+}
+
+static int virtualSecondOfDay()
+{
+    uint32_t elapsedSec = (millis() - g_virtualBaseMs) / 1000UL;
+    return (int)(((uint32_t)g_virtualBaseMin * 60UL + elapsedSec) % 86400UL);
+}
+
 int currentMinuteOfDay()
 {
     struct tm ti;
     if (getLocalTime(&ti, 5))
     {
-        g_timeEverSynced = true;
+        if (!g_timeEverSynced)
+        {
+            g_timeEverSynced = true;
+            g_timeJustSynced = true;
+        }
         return ti.tm_hour * 60 + ti.tm_min;
     }
-    uint32_t sec = millis() / 1000UL;
-    return (sec / 60UL) % MINUTES_PER_DAY;
+    // Brak NTP: zegar zastepczy (patrz kTimeSyncGraceMs).
+    return virtualSecondOfDay() / 60;
 }
 
 int currentDayMarker()
@@ -362,21 +445,35 @@ void applyScheduleNow(float rampSeconds)
 {
     int nowMin = currentMinuteOfDay();
 
-    // Bez choc jednej udanej synchronizacji NTP od startu nowMin bylby liczony
-    // z uptime'u (fikcyjna godzina) - moglby przypadkiem "trafic" w okno
-    // harmonogramu jakiegos kanalu i zapalic go na pelnej jasnosci mimo ze
-    // naprawde jest np. noc. Dopoki prawdziwy czas nie jest znany, automatyka
-    // nic nie zmienia (kanaly zostaja tam gdzie je ustawil boot: patrz setup()).
-    // Reczne sterowanie (suwaki) dziala normalnie - nie przechodzi przez ta funkcje.
-    if (!g_timeEverSynced)
+    // Bez NTP przez pierwsze kTimeSyncGraceMs od startu wyjscia zostaja wygaszone
+    // (czekamy na prawdziwa godzine - przy dzialajacym WiFi to kilka sekund i nie
+    // chcemy w nocy rozblysku). Po tym czasie harmonogram rusza z zegara
+    // zastepczego (polowa cyklu swiecenia) - lampa MUSI swiecic nawet bez WiFi.
+    if (!g_timeEverSynced && millis() < kTimeSyncGraceMs)
         return;
+
+    // Pierwsze faktyczne zapalenie po starcie - zawsze plynnie, nie skokiem.
+    if (!g_outputsStarted)
+    {
+        g_outputsStarted = true;
+        if (rampSeconds < kBootRampS)
+            rampSeconds = kBootRampS;
+        Serial.printf("Start wyjsc: %s\n", g_timeEverSynced ? "czas NTP" : "zegar zastepczy (brak NTP)");
+    }
 
     uint32_t nowMs = millis();
 
     struct tm ti;
     int nowSecOfDay = nowMin * 60;
-    if (getLocalTime(&ti, 5))
-        nowSecOfDay = ti.tm_hour * 3600 + ti.tm_min * 60 + ti.tm_sec;
+    if (g_timeEverSynced)
+    {
+        if (getLocalTime(&ti, 5))
+            nowSecOfDay = ti.tm_hour * 3600 + ti.tm_min * 60 + ti.tm_sec;
+    }
+    else
+    {
+        nowSecOfDay = virtualSecondOfDay();
+    }
 
     uint16_t activeMask = 0;
     g_state.moon.active = 0;
@@ -466,14 +563,28 @@ void requestManualApply(bool immediate)
     }
 }
 
+// Oryginalny oswietlenie (simple_http.h /api/all_on) ustawial manualny
+// override na WSZYSTKICH kanalach (record_manual_channel_event(0, ...)), nie
+// tylko globalBrightness - port tego nie mial, wiec "Wlacz wszystkie" poza
+// oknem harmonogramu (np. rano) swiecilo tylko do najblizszego ticku
+// scheduler'a (do 1s), ktory od razu przeliczal target z powrotem na 0 z
+// harmonogramu. Ustawienie manualOverrideMs sprawia ze applyScheduleNow()
+// uzywa channels[i].brightness zamiast okna wl/wyl przez nastepne 10 min,
+// dokladnie jak przy recznym set_channel na pojedynczym kanale.
 void setAllOffNow()
 {
+    uint32_t now = millis();
+    for (int i = 0; i < CHANNEL_COUNT; i++)
+        g_state.channels[i].manualOverrideMs = now;
     g_state.globalBrightness = 0.0f;
     applyScheduleNow();
 }
 
 void setAllOnNow()
 {
+    uint32_t now = millis();
+    for (int i = 0; i < CHANNEL_COUNT; i++)
+        g_state.channels[i].manualOverrideMs = now;
     g_state.globalBrightness = 1.0f;
     applyScheduleNow();
 }
@@ -546,60 +657,66 @@ namespace
         }
     }
 
-    bool connectSta(uint32_t timeoutMs)
+    // Jedna NIEBLOKUJACA proba polaczenia STA - wynik sprawdza serviceWifi().
+    void startStaAttempt()
     {
-        if (!g_wifi.configured || g_wifi.ssid.isEmpty())
-            return false;
+        g_wifiAttempt++;
+        g_apMode = false;
+        g_wifiConnected = false;
+        // 2026-09-07: pelny power-cycle radia (WIFI_OFF) + przerwa zamiast samego
+        // disconnect() - zbyt szybkie disconnect+begin dawalo uszkodzony status 254.
+        WiFi.mode(WIFI_OFF);
+        delay(300);
+        WiFi.mode(WIFI_STA);
+        setMaxWifiTxPower();
+        // Oryginalny oswietlenie mial jawne "power_save_mode: none".
+        WiFi.setSleep(false);
+        WiFi.setAutoReconnect(true);
+        delay(200);
 
-        // ESPHome's own WiFi component retries association indefinitely with
-        // backoff; a single attempt here can fail on marginal signal where a
-        // second/third would succeed (confirmed on the production lamp: same
-        // credentials, same physical spot, worked fine under ESPHome but a
-        // single 15s attempt here kept losing to AP fallback). Retry a few
-        // times before the caller gives up and falls back to its own AP.
-        constexpr int kMaxAttempts = 4;
-        for (int attempt = 0; attempt < kMaxAttempts; attempt++)
+        if (!g_wifi.dhcp && g_wifi.staticIp.length() > 0 && g_wifi.gateway.length() > 0)
         {
-            // 2026-09-07: WiFi.status() po nieudanych probach zwracal 254 -
-            // niepoprawna wartosc wl_status_t (to bity w event-groupie FreeRTOS,
-            // 254 wyglada na uszkodzony/wyscigowy stan, nie realny kod bledu).
-            // Podejrzenie: zbyt szybkie disconnect+begin w petli nie daje
-            // sterownikowi WiFi czasu na czyste posprzatanie miedzy probami.
-            // Pelny power-cycle radia (WIFI_OFF) + dluzsza przerwa zamiast
-            // samego disconnect().
-            WiFi.mode(WIFI_OFF);
-            delay(300);
-            WiFi.mode(WIFI_STA);
-            setMaxWifiTxPower(); // prawdziwe 20dBm - patrz komentarz przy definicji
-            // Oryginalny oswietlenie mial jawne "power_save_mode: none" - domyslny
-            // tryb oszczedzania energii radia usypia je miedzy nasluchami, co przy
-            // slabym sygnale moze byc roznica miedzy "czasem sie laczy" a "nigdy".
-            WiFi.setSleep(false);
-            delay(500);
-
-            if (!g_wifi.dhcp && g_wifi.staticIp.length() > 0 && g_wifi.gateway.length() > 0)
-            {
-                IPAddress ip;
-                IPAddress gw;
-                IPAddress sn;
-                bool ok = ip.fromString(g_wifi.staticIp) && gw.fromString(g_wifi.gateway) &&
-                          sn.fromString(g_wifi.subnet.length() ? g_wifi.subnet : "255.255.255.0");
-                if (ok)
-                    WiFi.config(ip, gw, sn);
-            }
-
-            WiFi.begin(g_wifi.ssid.c_str(), g_wifi.password.c_str());
-            uint32_t start = millis();
-            while (millis() - start < timeoutMs)
-            {
-                if (WiFi.status() == WL_CONNECTED)
-                    return true;
-                delay(250);
-            }
-            g_lastWifiStatus = (int)WiFi.status();
-            Serial.printf("WiFi STA attempt %d/%d failed, status=%d\n", attempt + 1, kMaxAttempts, g_lastWifiStatus);
+            IPAddress ip;
+            IPAddress gw;
+            IPAddress sn;
+            bool ok = ip.fromString(g_wifi.staticIp) && gw.fromString(g_wifi.gateway) &&
+                      sn.fromString(g_wifi.subnet.length() ? g_wifi.subnet : "255.255.255.0");
+            if (ok)
+                WiFi.config(ip, gw, sn);
         }
-        return false;
+
+        WiFi.begin(g_wifi.ssid.c_str(), g_wifi.password.c_str());
+        g_wifiPhase = WifiPhase::StaConnecting;
+        g_wifiPhaseMs = millis();
+        Serial.printf("WiFi STA: proba %d\n", g_wifiAttempt);
+    }
+
+    void onStaConnected()
+    {
+        g_wifiPhase = WifiPhase::StaConnected;
+        g_wifiPhaseMs = millis();
+        g_wifiConnected = true;
+        g_apMode = false;
+        g_wifiAttempt = 0;
+        g_lastWifiStatus = (int)WL_CONNECTED;
+        Serial.printf("WiFi STA connected, IP: %s\n", WiFi.localIP().toString().c_str());
+
+        // Po KAZDYM polaczeniu (nie tylko na starcie) - SNTP wywolane przed
+        // DHCP/DNS potrafi trwale nie zsynchronizowac zegara, a wczesniej po
+        // pozniejszym polaczeniu (np. router wstal po lampie) NTP w ogole nie byl
+        // uruchamiany. configTzTime z regula POSIX TZ = poprawne CET/CEST.
+        configTzTime("CET-1CEST,M3.5.0,M10.5.0/3", "pool.ntp.org", "time.nist.gov", "time.google.com");
+
+        if (g_mdnsStarted)
+            MDNS.end();
+        g_mdnsStarted = MDNS.begin(kDeviceName);
+        if (g_mdnsStarted)
+        {
+            MDNS.addService("http", "tcp", 80);
+            MDNS.enableArduino(3232, true);
+        }
+
+        MqttHandler::requestReconnect();
     }
 
     void startFallbackAp()
@@ -632,23 +749,99 @@ namespace
         WiFi.scanDelete();
     }
 
-    void serviceWifiReconnect()
+    void enterApMode()
     {
-        if (!g_wifiReconnectRequested)
-            return;
-        g_wifiReconnectRequested = false;
-
-        if (connectSta(15000))
-        {
-            g_apMode = false;
-            g_wifiConnected = true;
-            MqttHandler::requestReconnect();
-            return;
-        }
-
         startFallbackAp();
         g_apMode = true;
         g_wifiConnected = false;
+        g_wifiPhase = WifiPhase::ApOnly;
+        g_wifiPhaseMs = millis();
+        Serial.printf("Fallback AP started: %s\n", WiFi.softAPSSID().c_str());
+    }
+
+    // Maszyna stanow WiFi wolana z loop() - nigdy nie blokuje na dlugo, wiec
+    // harmonogram/przejscia swiatla dzialaja niezaleznie od stanu sieci.
+    //  - brak WiFi: proba co ~30s (20s proba + 10s przerwy),
+    //  - po kApFallbackAfterMs bez WiFi: AP do konfiguracji, ale co kApStaRetryMs
+    //    kolejna proba STA (o ile nikt nie jest akurat podlaczony do AP),
+    //  - utrata polaczenia: najpierw auto-reconnect, potem ten sam cykl.
+    void serviceWifi()
+    {
+        uint32_t now = millis();
+        bool configured = g_wifi.configured && !g_wifi.ssid.isEmpty();
+
+        if (g_wifiReconnectRequested)
+        {
+            g_wifiReconnectRequested = false;
+            g_wifiFailSinceMs = now;
+            g_wifiAttempt = 0;
+            if (configured)
+                startStaAttempt();
+            else
+                enterApMode();
+            return;
+        }
+
+        switch (g_wifiPhase)
+        {
+        case WifiPhase::StaConnecting:
+            if (WiFi.status() == WL_CONNECTED)
+            {
+                onStaConnected();
+            }
+            else if (now - g_wifiPhaseMs >= kStaAttemptTimeoutMs)
+            {
+                g_lastWifiStatus = (int)WiFi.status();
+                Serial.printf("WiFi STA: proba %d nieudana, status=%d\n", g_wifiAttempt, g_lastWifiStatus);
+                if (now - g_wifiFailSinceMs >= kApFallbackAfterMs)
+                {
+                    enterApMode();
+                }
+                else
+                {
+                    g_wifiPhase = WifiPhase::StaBackoff;
+                    g_wifiPhaseMs = now;
+                }
+            }
+            break;
+
+        case WifiPhase::StaBackoff:
+            if (!configured)
+            {
+                enterApMode();
+            }
+            else if (WiFi.status() == WL_CONNECTED)
+            {
+                onStaConnected();
+            }
+            else if (now - g_wifiPhaseMs >= kStaBackoffMs)
+            {
+                startStaAttempt();
+            }
+            break;
+
+        case WifiPhase::StaConnected:
+            if (WiFi.status() != WL_CONNECTED)
+            {
+                Serial.println("WiFi STA: utrata polaczenia");
+                g_wifiConnected = false;
+                g_wifiFailSinceMs = now;
+                // Daj najpierw szanse wbudowanemu auto-reconnect.
+                g_wifiPhase = WifiPhase::StaConnecting;
+                g_wifiPhaseMs = now;
+            }
+            break;
+
+        case WifiPhase::ApOnly:
+            if (configured && now - g_wifiPhaseMs >= kApStaRetryMs)
+            {
+                if (WiFi.softAPgetStationNum() > 0)
+                    g_wifiPhaseMs = now; // ktos konfiguruje przez AP - nie zrywaj
+                else
+                    startStaAttempt();
+            }
+            break;
+        }
     }
 
 } // namespace
@@ -674,9 +867,9 @@ void setup()
     // (np. przy chwilowym brownoucie albo restarcie po awarii WiFi/NVS), wiec moga
     // wciaz trzymac jasnosc sprzed resetu (np. pelne poludnie). OE zostaje HIGH
     // (zablokowane) az do applyOutputsForCurrentState() ponizej, ktore policzy i
-    // zapisze poprawne wartosci - dopiero wtedy wlaczamy fizyczne wyjscia. Bez tego
-    // LEDy swiecilyby stara jasnoscia przez caly czas laczenia z WiFi (do 15s) i
-    // ewentualnego DHCP/NTP - to byla przyczyna "pelnej mocy po awarii WiFi" ze
+    // zapisze poprawne wartosci (0, a potem plynne rozjasnienie z harmonogramu) -
+    // dopiero wtedy wlaczamy fizyczne wyjscia. Bez tego LEDy swiecilyby stara
+    // jasnoscia az do pierwszego przeliczenia harmonogramu - to byla przyczyna "pelnej mocy po awarii WiFi" ze
     // starego oswietlenie. UWAGA: CH2-CH11 sa sprzetowo odwrocone (patrz
     // kChannelInverted) - dla nich rejestr PCA9685 = 0 to PELNA jasnosc, nie
     // wylaczone! Trzeba isc przez setChannelOutput()/setTempFanOutput(), ktore
@@ -691,37 +884,16 @@ void setup()
 
     performBootWifiScan();
 
-    if (connectSta(15000))
-    {
-        g_wifiConnected = true;
-        g_apMode = false;
-        Serial.printf("WiFi STA connected, IP: %s\n", WiFi.localIP().toString().c_str());
-        g_mqttReconnectRequested = true;
-
-        // Dopiero PO udanym polaczeniu STA - configTime()/SNTP wywolane wczesniej
-        // (przed DHCP/DNS) potrafi trwale nie zsynchronizowac zegara przez cala
-        // sesje boot, bo klient SNTP w ESP-IDF nie zawsze ponawia rozwiazywanie
-        // DNS po nieudanej pierwszej probie. Bez dzialajacego NTP applyScheduleNow()
-        // (patrz g_timeEverSynced) nigdy nie aktualizuje wyjsc automatycznie -
-        // kanaly zostaja zamrozone na wartosci sprzed utraty synchronizacji.
-        // configTzTime (nie plain configTime) z pelna regula POSIX TZ zapewnia
-        // poprawne automatyczne przejscie CET/CEST (Polska) zamiast staego offsetu
-        // UTC, ktory przy configTime(0,0,...) powodowal godziny "wygaszania"
-        // przesuniete o 2h wzgledem zegara sciennego.
-        configTzTime("CET-1CEST,M3.5.0,M10.5.0/3", "pool.ntp.org", "time.nist.gov", "time.google.com");
-    }
+    // WiFi NIE blokuje startu - polaczenie (i ewentualny AP) obsluguje serviceWifi()
+    // w loop(). Wczesniej setup() czekal tu do ~60s, a po porazce lampa na stale
+    // zostawala w trybie AP bez NTP, czyli ciemna - typowo po zaniku pradu, gdy
+    // router wstaje wolniej niz lampa.
+    initVirtualClock();
+    g_wifiFailSinceMs = millis();
+    if (g_wifi.configured && !g_wifi.ssid.isEmpty())
+        startStaAttempt();
     else
-    {
-        startFallbackAp();
-        g_apMode = true;
-        g_wifiConnected = false;
-        Serial.printf("Fallback AP started: %s\n", WiFi.softAPSSID().c_str());
-    }
-
-    if (MDNS.begin(kDeviceName))
-    {
-        MDNS.addService("http", "tcp", 80);
-    }
+        enterApMode();
 
     updateMoonPhase();
     applyOutputsForCurrentState();
@@ -748,7 +920,7 @@ void setup()
 void loop()
 {
     WebServerHandler::loop();
-    serviceWifiReconnect();
+    serviceWifi();
     ArduinoOTA.handle();
     MqttHandler::loop();
     serviceChannelTransitions();
@@ -810,7 +982,16 @@ void loop()
             g_state.clouds.nextStartMin = -1;
         }
 
-        applyScheduleNow();
+        if (g_timeJustSynced)
+        {
+            g_timeJustSynced = false;
+            Serial.println("NTP zsynchronizowany - plynne przejscie na prawdziwa godzine");
+            applyScheduleNow(kTimeSyncRampS);
+        }
+        else
+        {
+            applyScheduleNow();
+        }
         updateCoverFanCycle();
     }
 

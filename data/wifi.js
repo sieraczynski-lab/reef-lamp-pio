@@ -76,7 +76,6 @@
     async function saveWifi() {
         const payload = {
             ssid: byId('wifi-ssid').value.trim(),
-            password: byId('wifi-password').value,
             dhcp: byId('wifi-dhcp').checked,
             static_ip: byId('wifi-static-ip').value.trim(),
             gateway: byId('wifi-gateway').value.trim(),
@@ -85,10 +84,16 @@
             mqtt_host: byId('mqtt-host').value.trim(),
             mqtt_port: Number(byId('mqtt-port').value) || 1883,
             mqtt_user: byId('mqtt-user').value.trim(),
-            mqtt_password: byId('mqtt-password').value,
             mqtt_topic: byId('mqtt-topic').value.trim(),
             apply_now: true,
         };
+        // Pola hasel zostaja wyczyszczone przy kazdym wczytaniu formularza (nigdy
+        // nie pokazujemy prawdziwego hasla) - wysylamy je tylko gdy user faktycznie
+        // cos wpisal, zeby zapis innych pol (np. MQTT) nie wyzerowal hasla WiFi.
+        const wifiPass = byId('wifi-password').value;
+        if (wifiPass) payload.password = wifiPass;
+        const mqttPass = byId('mqtt-password').value;
+        if (mqttPass) payload.mqtt_password = mqttPass;
 
         setStatus('Zapisywanie...', false);
         try {
